@@ -1,0 +1,33 @@
+{
+  "computerName": "ubuntu-pc",
+  "locale": "sv_SE.UTF-8",
+  "keyboard": {
+    "layout": "se",
+    "variant": ""
+  },
+  "timeZone": "Europe/Stockholm",
+  "account": {
+    "name": "admin",
+    "fullName": "Administratör",
+    "password": "",
+    "passwordHash": ""
+  },
+  "ssh": {
+    "installServer": false,
+    "allowPassword": false,
+    "authorizedKeys": []
+  },
+  "disk": {
+    "wipe": false,
+    "layout": "lvm"
+  },
+  "source": "",
+  "updates": "security",
+  "apps": [
+    "git",
+    "curl",
+    "htop",
+    { "id": "code", "source": "snap", "classic": true },
+    { "id": "vlc", "source": "snap" }
+  ]
+}

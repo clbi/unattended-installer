@@ -24,10 +24,11 @@ jobs:
         shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install Pester 5
+      - name: Install Pester 5 and powershell-yaml
         run: |
           Set-PSRepository PSGallery -InstallationPolicy Trusted
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+          Install-Module powershell-yaml -Scope CurrentUser -Force
       - name: Run tests
         run: |
           Import-Module Pester -MinimumVersion 5.5.0
@@ -36,9 +37,32 @@ jobs:
           $cfg.Run.Exit = $true
           $cfg.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $cfg
-      - name: Folder mode smoke test
+      - name: Folder mode smoke test (Windows)
         run: |
           $pw = ConvertTo-SecureString 'Test123!' -AsPlainText -Force
           ./windows/New-WindowsUsb.ps1 -ConfigPath config/windows.example.json -OutputPath out -Password $pw
           [xml](Get-Content out/autounattend.xml -Raw) | Out-Null
           if (-not (Test-Path 'out/sources/$OEM$/$1/OnOffBoarder/Install-Apps.ps1')) { throw 'payload missing' }
+      - name: Folder mode smoke test (Ubuntu)
+        run: |
+          $pw = ConvertTo-SecureString 'Test123!' -AsPlainText -Force
+          ./ubuntu/New-UbuntuUsb.ps1 -ConfigPath config/ubuntu.example.json -OutputPath out-ubuntu -Password $pw
+          if (-not (Test-Path 'out-ubuntu/autoinstall.yaml')) { throw 'autoinstall.yaml missing' }
+
+  autoinstall-schema:
+    # Checks the generated autoinstall.yaml against the installer's own JSON schema.
+    runs-on: ubuntu-latest
+    name: Ubuntu autoinstall schema
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate autoinstall.yaml from the example config
+        shell: pwsh
+        run: |
+          $pw = ConvertTo-SecureString 'Test123!' -AsPlainText -Force
+          ./ubuntu/New-UbuntuUsb.ps1 -ConfigPath config/ubuntu.example.json -OutputPath out-ubuntu -Password $pw
+      - name: Validate against Subiquity's autoinstall-schema.json
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet pyyaml jsonschema
+          curl -fsSL -o autoinstall-schema.json https://raw.githubusercontent.com/canonical/subiquity/main/autoinstall-schema.json
+          .venv/bin/python tests/ubuntu/validate_autoinstall.py autoinstall-schema.json out-ubuntu/autoinstall.yaml

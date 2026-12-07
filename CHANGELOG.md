@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to OnOffBoarder. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/): a new major version means you may
+have to change your configs.
+
+Every stick records the version it was built with (in `onoffboarder-stick.json`
+at its root, and in the install receipt), so you can always tell which release
+a PC was set up with.
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-07
+
+First versioned release.
+
+### Added
+
+- Windows USB creator (`windows/New-WindowsUsb.ps1`): unattended Windows 10/11
+  install with a local admin account, apps with winget at first logon, and a
+  folder mode for inspection or other tools.
+- Ubuntu USB creator (`ubuntu/New-UbuntuUsb.ps1`): Ubuntu autoinstall with apt
+  packages and snaps, from Windows or Linux.
+- About 20 common Windows apps in the example config, switched off with
+  `"enabled": false`.
+- Updates: Windows Update at first logon (restarting until done), optional
+  offline `.msu`/`.cab` packages; Ubuntu updates during the install and
+  optional offline `.deb` packages.
+- Install receipt: every Windows and Ubuntu install writes a receipt with the
+  OS, patch level, apps and the stick version, and saves a copy to the
+  `receipts` folder on the stick when it is plugged in. Failed Ubuntu installs
+  save the installer logs there.
+- `-Validate` on both creators: checks the config against a JSON schema
+  (`schemas/`), finds misspelled keys, and looks up winget ids, apt packages
+  and snaps online. Editors that know JSON Schema (such as VS Code) help you
+  write configs through the new `$schema` key.
+- Passwords without plain text: `account.passwordFile` (encrypted with Windows
+  DPAPI, made with `tools/New-PasswordFile.ps1`), `tools/New-PasswordHash.ps1`
+  for Ubuntu's `account.passwordHash`, and a warning when `account.password`
+  is set. Windows: `account.forcePasswordChange`, and the auto logon password
+  is removed from the registry after the first logon.
+- VM test flow: `tests/vm/Start-HyperVTest.ps1` (Windows and Ubuntu on
+  Hyper-V) and `tests/vm/Start-QemuTest.ps1` (Ubuntu on QEMU, ISO to receipt).
+- `VERSION` file, this changelog, and a release workflow for tags.

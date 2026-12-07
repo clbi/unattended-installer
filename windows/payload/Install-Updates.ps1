@@ -41,19 +41,27 @@ function Read-UpdateSettings {
 
 function Read-UpdateState {
     param([Parameter(Mandatory)][string]$Path)
-    $state = @{ round = 0; offlineDone = @(); finished = $false }
+    $state = @{ round = 0; offlineDone = @(); finished = $false; installed = @(); result = '' }
     if (Test-Path -LiteralPath $Path) {
         $raw = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
         if ($raw.PSObject.Properties['round']) { $state.round = [int]$raw.round }
         if ($raw.PSObject.Properties['offlineDone']) { $state.offlineDone = @($raw.offlineDone | Where-Object { $_ }) }
         if ($raw.PSObject.Properties['finished']) { $state.finished = [bool]$raw.finished }
+        if ($raw.PSObject.Properties['installed']) { $state.installed = @($raw.installed | Where-Object { $_ }) }
+        if ($raw.PSObject.Properties['result']) { $state.result = [string]$raw.result }
     }
     return $state
 }
 
 function Write-UpdateState {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][hashtable]$State)
-    $obj = [ordered]@{ round = $State.round; offlineDone = @($State.offlineDone); finished = $State.finished }
+    $obj = [ordered]@{
+        round       = $State.round
+        offlineDone = @($State.offlineDone)
+        finished    = $State.finished
+        installed   = @($State.installed)
+        result      = [string]$State.result
+    }
     Set-Content -LiteralPath $Path -Value (ConvertTo-Json -InputObject $obj -Depth 3) -Encoding UTF8
 }
 
@@ -112,6 +120,7 @@ function Install-OfflinePackages {
         $r = Test-DismRebootCode -Code $LASTEXITCODE
         if ($r.Ok) {
             $State.offlineDone = @($State.offlineDone) + $pkg.Name
+            $State.installed = @($State.installed) + "$($pkg.Name) (offline package)"
             if ($r.RebootRequired) { $reboot = $true }
         }
         else {
@@ -140,7 +149,7 @@ function Invoke-WindowsUpdateRound {
         [void]$toInstall.Add($u)
     }
     if ($toInstall.Count -eq 0) {
-        return @{ Installed = 0; RebootRequired = $false }
+        return @{ Installed = 0; RebootRequired = $false; Titles = @() }
     }
 
     Write-Host "Downloading $($toInstall.Count) update(s)..."
@@ -156,11 +165,15 @@ function Invoke-WindowsUpdateRound {
     $inst = $session.CreateUpdateInstaller()
     $inst.Updates = $ready
     $result = $inst.Install()
+    $titles = @()
     for ($i = 0; $i -lt $ready.Count; $i++) {
         # ResultCode 2 = succeeded, 3 = succeeded with errors, 4 = failed, 5 = aborted.
-        Write-Host ("   [{0}] {1}" -f $result.GetUpdateResult($i).ResultCode, $ready.Item($i).Title)
+        $code = $result.GetUpdateResult($i).ResultCode
+        Write-Host ("   [{0}] {1}" -f $code, $ready.Item($i).Title)
+        if ($code -in @(2, 3)) { $titles += [string]$ready.Item($i).Title }
+        else { $titles += "FAILED (result $code): $($ready.Item($i).Title)" }
     }
-    return @{ Installed = $ready.Count; RebootRequired = [bool]$result.RebootRequired }
+    return @{ Installed = $ready.Count; RebootRequired = [bool]$result.RebootRequired; Titles = $titles }
 }
 
 function Wait-WindowsUpdateReachable {
@@ -206,12 +219,15 @@ if ($MyInvocation.InvocationName -ne '.') {
         elseif ($settings.windowsUpdate) {
             if (-not (Wait-WindowsUpdateReachable -TimeoutSeconds $WaitForNetworkSeconds)) {
                 Write-Warning 'No network: Windows Update skipped. It will run on its normal schedule, or run this script again.'
+                $state.result = 'skipped: no network'
+                Write-UpdateState -Path $StatePath -State $state
                 $exitCode = 1
             }
             else {
                 do {
                     $state.round++
                     $r = Invoke-WindowsUpdateRound -IncludeDrivers $settings.includeDrivers
+                    $state.installed = @($state.installed) + @($r.Titles)
                     Write-UpdateState -Path $StatePath -State $state
                     $step = Get-NextUpdateStep -Round $state.round -MaxRounds $settings.maxRounds -InstalledCount $r.Installed -RebootRequired $r.RebootRequired
                 } while ($step -eq 'again')
@@ -228,6 +244,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             'give-up' {
                 Write-Warning "Stopped after $($state.round) rounds (updates.maxRounds). Windows Update will finish the rest on its normal schedule."
                 $state.finished = $true
+                $state.result = "stopped after maxRounds ($($settings.maxRounds)), more updates may be left"
                 Write-UpdateState -Path $StatePath -State $state
                 Unregister-ResumeTask
             }
@@ -235,6 +252,7 @@ if ($MyInvocation.InvocationName -ne '.') {
                 if ($exitCode -eq 0) {
                     Write-Host 'Windows is up to date.'
                     $state.finished = $true
+                    $state.result = 'up to date'
                     Write-UpdateState -Path $StatePath -State $state
                 }
                 Unregister-ResumeTask
@@ -247,6 +265,14 @@ if ($MyInvocation.InvocationName -ne '.') {
     }
     finally {
         Stop-Transcript | Out-Null
+    }
+    # Refresh the install receipt now that the updates are done (not before a restart:
+    # the receipt written at first logon already says "in progress").
+    if ($step -ne 'restart') {
+        $receiptScript = Join-Path $PSScriptRoot 'Write-InstallReceipt.ps1'
+        if (Test-Path -LiteralPath $receiptScript) {
+            try { & $receiptScript } catch { Write-Warning "Could not write the install receipt: $($_.Exception.Message)" }
+        }
     }
     exit $exitCode
 }

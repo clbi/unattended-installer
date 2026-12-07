@@ -20,9 +20,11 @@ $script:Defaults = @{
         userLocale   = 'en-US'
     }
     account              = @{
-        name      = 'admin'
-        password  = ''
-        autoLogon = $true
+        name                = 'admin'
+        password            = ''
+        passwordFile        = ''
+        autoLogon           = $true
+        forcePasswordChange = $false
     }
     disk                 = @{
         wipe = $false
@@ -80,9 +82,11 @@ function ConvertTo-OnOffBoarderConfig {
             userLocale   = [string](Get-PropertyValue $locIn 'userLocale' $d.locale.userLocale)
         }
         account              = @{
-            name      = [string](Get-PropertyValue $accIn 'name' $d.account.name)
-            password  = [string](Get-PropertyValue $accIn 'password' $d.account.password)
-            autoLogon = Get-PropertyValue $accIn 'autoLogon' $d.account.autoLogon
+            name                = [string](Get-PropertyValue $accIn 'name' $d.account.name)
+            password            = [string](Get-PropertyValue $accIn 'password' $d.account.password)
+            passwordFile        = [string](Get-PropertyValue $accIn 'passwordFile' $d.account.passwordFile)
+            autoLogon           = Get-PropertyValue $accIn 'autoLogon' $d.account.autoLogon
+            forcePasswordChange = Get-PropertyValue $accIn 'forcePasswordChange' $d.account.forcePasswordChange
         }
         disk                 = @{
             wipe = Get-PropertyValue $diskIn 'wipe' $d.disk.wipe
@@ -133,12 +137,17 @@ function ConvertTo-OnOffBoarderConfig {
     foreach ($flag in @(
             @{ Name = 'bypassHardwareChecks'; Value = $cfg.bypassHardwareChecks },
             @{ Name = 'account.autoLogon'; Value = $cfg.account.autoLogon },
+            @{ Name = 'account.forcePasswordChange'; Value = $cfg.account.forcePasswordChange },
             @{ Name = 'disk.wipe'; Value = $cfg.disk.wipe },
             @{ Name = 'updates.windowsUpdate'; Value = $cfg.updates.windowsUpdate },
             @{ Name = 'updates.includeDrivers'; Value = $cfg.updates.includeDrivers })) {
         if ($flag.Value -isnot [bool]) {
             $errors.Add("$($flag.Name) must be true or false.")
         }
+    }
+
+    if ($cfg.account.password -and $cfg.account.passwordFile) {
+        $errors.Add('Set account.password or account.passwordFile, not both.')
     }
 
     if (-not ($cfg.disk.id -is [int] -or $cfg.disk.id -is [long]) -or $cfg.disk.id -lt 0) {
@@ -212,6 +221,18 @@ function Read-OnOffBoarderConfig {
         throw "Config file $Path is not valid JSON: $($_.Exception.Message)"
     }
     $cfg = ConvertTo-OnOffBoarderConfig -InputObject $obj
+
+    # A relative passwordFile is relative to the config file.
+    if ($cfg.account.passwordFile) {
+        $pwFile = $cfg.account.passwordFile
+        if (-not [System.IO.Path]::IsPathRooted($pwFile)) {
+            $pwFile = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Path).Path) $pwFile
+        }
+        if (-not (Test-Path -LiteralPath $pwFile -PathType Leaf)) {
+            throw "account.passwordFile not found: $pwFile"
+        }
+        $cfg.account.passwordFile = (Resolve-Path -LiteralPath $pwFile).Path
+    }
 
     # A relative offlinePackagesPath is relative to the config file.
     $pkgPath = $cfg.updates.offlinePackagesPath
@@ -292,12 +313,15 @@ function New-UnattendXml {
         Builds autounattend.xml content from a validated config hashtable.
     .PARAMETER Password
         Overrides config.account.password (for example from a prompt).
+    .PARAMETER BuildInfo
+        Build description from Get-OnOffBoarderBuildInfo, shown in a comment.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][hashtable]$Config,
-        [securestring]$Password
+        [securestring]$Password,
+        [System.Collections.IDictionary]$BuildInfo
     )
 
     $e = { param($s) [System.Security.SecurityElement]::Escape([string]$s) }
@@ -392,36 +416,54 @@ function New-UnattendXml {
 "@
     }
 
-    # First logon: apps first (winget needs the user session), then updates,
-    # which may restart the PC and carry on as a startup task.
+    # First logon, in this order:
+    #  1. remove the auto logon password that Windows leaves in the registry
+    #  2. apps (winget needs the user session)
+    #  3. updates, which may restart the PC and carry on as a startup task
+    #  4. the install receipt (written again when the updates finish)
+    #  5. optionally make the user pick a new password at the next sign-in
+    $folder = "C:\$($script:PayloadFolder)"
+    $ps = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File'
     $firstLogonCmds = New-Object System.Collections.Generic.List[hashtable]
+    if ($Config.account.autoLogon) {
+        $firstLogonCmds.Add(@{
+                CommandLine = 'reg.exe delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultPassword /f'
+                Description = 'OnOffBoarder: remove the auto logon password from the registry'
+            })
+    }
     if (@($Config.apps).Count -gt 0) {
-        $firstLogonCmds.Add(@{ Script = 'Install-Apps.ps1'; Description = 'OnOffBoarder: install apps with winget' })
+        $firstLogonCmds.Add(@{ CommandLine = "$ps $folder\Install-Apps.ps1"; Description = 'OnOffBoarder: install apps with winget' })
     }
     if (Test-UpdatesEnabled -Config $Config) {
-        $firstLogonCmds.Add(@{ Script = 'Install-Updates.ps1'; Description = 'OnOffBoarder: install Windows updates' })
+        $firstLogonCmds.Add(@{ CommandLine = "$ps $folder\Install-Updates.ps1"; Description = 'OnOffBoarder: install Windows updates' })
     }
-    $firstLogon = ''
-    if ($firstLogonCmds.Count -gt 0) {
-        $order = 1
-        $items = foreach ($c in $firstLogonCmds) {
-            $cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\$($script:PayloadFolder)\$($c.Script)"
-            @"
+    $firstLogonCmds.Add(@{ CommandLine = "$ps $folder\Write-InstallReceipt.ps1"; Description = 'OnOffBoarder: write the install receipt' })
+    if ($Config.account.forcePasswordChange) {
+        $firstLogonCmds.Add(@{
+                CommandLine = "net.exe user `"$($Config.account.name)`" /logonpasswordchg:yes"
+                Description = 'OnOffBoarder: ask for a new password at the next sign-in'
+            })
+    }
+    $order = 1
+    $items = foreach ($c in $firstLogonCmds) {
+        @"
                 <SynchronousCommand wcm:action="add">
                     <Order>$order</Order>
-                    <CommandLine>$cmd</CommandLine>
-                    <Description>$($c.Description)</Description>
+                    <CommandLine>$(& $e $c.CommandLine)</CommandLine>
+                    <Description>$(& $e $c.Description)</Description>
                     <RequiresUserInput>false</RequiresUserInput>
                 </SynchronousCommand>
 "@
-            $order++
-        }
-        $firstLogon = "            <FirstLogonCommands>`n" + ($items -join "`n") + "`n            </FirstLogonCommands>`n"
+        $order++
     }
+    $firstLogon = "            <FirstLogonCommands>`n" + ($items -join "`n") + "`n            </FirstLogonCommands>`n"
+
+    $generatedBy = 'OnOffBoarder'
+    if ($BuildInfo) { $generatedBy = & $e (Format-BuildLine $BuildInfo) }
 
     $xml = @"
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Generated by OnOffBoarder. Passwords are base64 encoded, not encrypted. -->
+<!-- Generated by $($generatedBy -replace '--', '- -'). Passwords are base64 encoded, not encrypted. -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
     <settings pass="windowsPE">
         <component name="Microsoft-Windows-International-Core-WinPE" $common>
@@ -500,6 +542,31 @@ function Get-AppsManifestJson {
     return (ConvertTo-Json -InputObject $list -Depth 3)
 }
 
+function Format-BuildLine {
+    # Same text as Format-OnOffBoarderBuildInfo in common/, kept here so this module stands alone.
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$BuildInfo)
+    $text = "OnOffBoarder $($BuildInfo['version'])"
+    if ($BuildInfo['commit']) { $text += " ($($BuildInfo['commit']))" }
+    $text += ", built $($BuildInfo['builtAt'])"
+    if ($BuildInfo['config']) { $text += " from $($BuildInfo['config'])" }
+    return $text
+}
+
+function Get-StickInfoJson {
+    <#
+    .SYNOPSIS
+        Content of onoffboarder-stick.json (root of the stick) and build.json
+        (C:\OnOffBoarder on the new PC): what the stick was built with. The
+        install receipt finds the stick by this file and saves a copy there.
+    #>
+    [CmdletBinding()]
+    param([System.Collections.IDictionary]$BuildInfo)
+    $info = [ordered]@{ tool = 'OnOffBoarder' }
+    if ($BuildInfo) { foreach ($k in $BuildInfo.Keys) { $info[$k] = $BuildInfo[$k] } }
+    $info['receiptsFolder'] = 'receipts'
+    return (ConvertTo-Json -InputObject $info)
+}
+
 function Write-Utf8File {
     param([string]$Path, [string]$Content)
     $dir = Split-Path -Parent $Path
@@ -522,16 +589,21 @@ function Write-OnOffBoarderPayload {
           sources\$OEM$\$1\OnOffBoarder\Install-Updates.ps1
           sources\$OEM$\$1\OnOffBoarder\updates.json
           sources\$OEM$\$1\OnOffBoarder\updates\*.msu|*.cab   (only with updates.offlinePackagesPath)
+          sources\$OEM$\$1\OnOffBoarder\Write-InstallReceipt.ps1
+          sources\$OEM$\$1\OnOffBoarder\build.json          what the stick was built with
+          onoffboarder-stick.json                             the same, and marks the stick for receipts
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][hashtable]$Config,
         [Parameter(Mandatory)][string]$Destination,
-        [securestring]$Password
+        [securestring]$Password,
+        [System.Collections.IDictionary]$BuildInfo
     )
 
     $xmlArgs = @{ Config = $Config }
     if ($PSBoundParameters.ContainsKey('Password')) { $xmlArgs.Password = $Password }
+    if ($BuildInfo) { $xmlArgs.BuildInfo = $BuildInfo }
 
     Write-Utf8File -Path (Join-Path $Destination 'autounattend.xml') -Content (New-UnattendXml @xmlArgs)
 
@@ -544,6 +616,13 @@ function Write-OnOffBoarderPayload {
     Write-Utf8File -Path (Join-Path $oem 'updates.json') -Content (Get-UpdatesManifestJson -Config $Config)
     $updater = Join-Path (Join-Path $PSScriptRoot 'payload') 'Install-Updates.ps1'
     Copy-Item -LiteralPath $updater -Destination (Join-Path $oem 'Install-Updates.ps1') -Force
+
+    $receipt = Join-Path (Join-Path $PSScriptRoot 'payload') 'Write-InstallReceipt.ps1'
+    Copy-Item -LiteralPath $receipt -Destination (Join-Path $oem 'Write-InstallReceipt.ps1') -Force
+
+    $stickInfo = Get-StickInfoJson -BuildInfo $BuildInfo
+    Write-Utf8File -Path (Join-Path $oem 'build.json') -Content $stickInfo
+    Write-Utf8File -Path (Join-Path $Destination 'onoffboarder-stick.json') -Content $stickInfo
 
     $packages = @(Get-OfflineUpdatePackages -Config $Config)
     if ($packages.Count -gt 0) {
@@ -559,4 +638,5 @@ function Write-OnOffBoarderPayload {
 }
 
 Export-ModuleMember -Function ConvertTo-OnOffBoarderConfig, Read-OnOffBoarderConfig, ConvertTo-UnattendPassword,
-New-UnattendXml, Get-AppsManifestJson, Get-UpdatesManifestJson, Get-OfflineUpdatePackages, Write-OnOffBoarderPayload
+New-UnattendXml, Get-AppsManifestJson, Get-UpdatesManifestJson, Get-OfflineUpdatePackages, Write-OnOffBoarderPayload,
+Get-StickInfoJson

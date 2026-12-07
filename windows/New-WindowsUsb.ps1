@@ -5,7 +5,12 @@
     installs the apps listed in your config with winget, then Windows updates.
 
 .DESCRIPTION
-    Two modes:
+    Three modes:
+
+    Validate mode (-Validate, works anywhere):
+        Checks the config against schemas/windows.schema.json (catches typos
+        in key names), checks every value, and looks up every winget id
+        online. Changes nothing. Exit code 0 = ready, 1 = errors.
 
     USB mode (needs an elevated PowerShell on Windows):
         Erases the chosen USB disk, makes one FAT32 partition, copies the
@@ -22,6 +27,9 @@
 
 .EXAMPLE
     .\New-WindowsUsb.ps1 -ConfigPath ..\config\windows.json -OutputPath .\out
+
+.EXAMPLE
+    .\New-WindowsUsb.ps1 -Validate -ConfigPath ..\config\windows.json
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High', DefaultParameterSetName = 'Usb')]
 param(
@@ -33,6 +41,14 @@ param(
 
     [Parameter(Mandatory, ParameterSetName = 'Folder')]
     [string]$OutputPath,
+
+    # Only check the config (schema, values and winget ids), then stop.
+    [Parameter(Mandatory, ParameterSetName = 'Validate')]
+    [switch]$Validate,
+
+    # With -Validate: do not look up winget ids online.
+    [Parameter(ParameterSetName = 'Validate')]
+    [switch]$SkipOnlineChecks,
 
     [string]$ConfigPath = (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'config') 'windows.json'),
 
@@ -48,8 +64,72 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'OnOffBoarder.Windows.psm1') -Force
+Import-Module (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'common') 'OnOffBoarder.Common.psm1') -Force
+
+if ($Validate) {
+    $errors = New-Object System.Collections.Generic.List[string]
+    $warnings = New-Object System.Collections.Generic.List[string]
+    $info = New-Object System.Collections.Generic.List[string]
+    $raw = $null
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        $errors.Add("Config file not found: $ConfigPath")
+    }
+    else {
+        try { $raw = Read-JsonFile -Path $ConfigPath; $info.Add('valid JSON') }
+        catch { $errors.Add("Not valid JSON: $($_.Exception.Message)") }
+    }
+    if ($null -ne $raw) {
+        $schema = Read-JsonFile -Path (Get-OnOffBoarderSchemaPath -Os windows)
+        $schemaErrors = @(Test-OnOffBoarderSchema -InputObject $raw -Schema $schema)
+        foreach ($e in $schemaErrors) { $errors.Add($e) }
+        if ($schemaErrors.Count -eq 0) { $info.Add('matches schemas/windows.schema.json') }
+
+        $config = $null
+        try { $config = Read-OnOffBoarderConfig -Path $ConfigPath }
+        catch {
+            foreach ($line in ($_.Exception.Message -split "`n")) {
+                $line = $line.Trim().TrimStart('-').Trim()
+                if ($line -and $line -notlike 'Invalid OnOffBoarder config*' -and -not $errors.Contains($line)) { $errors.Add($line) }
+            }
+        }
+        if ($config) {
+            $info.Add("$(@($config.apps).Count) app(s) enabled, Windows Update $(if ($config.updates.windowsUpdate) { 'on' } else { 'off' })")
+            if ($config.account.password) {
+                $warnings.Add('account.password is in plain text in the config. Leave it empty and type it when you build, or use account.passwordFile.')
+            }
+            if ($config.account.passwordFile) {
+                try { $null = Read-PasswordFile -Path $config.account.passwordFile; $info.Add('account.passwordFile can be decrypted') }
+                catch { $errors.Add($_.Exception.Message) }
+            }
+            if ($config.disk.wipe) {
+                $warnings.Add("disk.wipe is true: the stick erases disk $($config.disk.id) of every PC it boots, without asking. Label it.")
+            }
+            if ($config.account.autoLogon -and -not $config.account.forcePasswordChange) {
+                $warnings.Add('The password is readable by anyone with the stick. Consider account.forcePasswordChange: true so it only works once.')
+            }
+            if ($config.updates.offlinePackagesPath -and @(Get-OfflineUpdatePackages -Config $config).Count -eq 0) {
+                $warnings.Add("updates.offlinePackagesPath has no .msu or .cab files: $($config.updates.offlinePackagesPath)")
+            }
+            if ($SkipOnlineChecks) {
+                $info.Add('winget ids not checked online (-SkipOnlineChecks)')
+            }
+            else {
+                foreach ($app in $config.apps) {
+                    switch (Test-WingetPackageId -Id $app.id -Source $app.source) {
+                        'found' { $info.Add("winget id $($app.id) exists") }
+                        'not-found' { $errors.Add("apps: winget id '$($app.id)' ($($app.source)) was not found. Check the spelling and case with: winget search $($app.id)") }
+                        default { $warnings.Add("apps: could not check winget id '$($app.id)' ($($app.source)) online.") }
+                    }
+                }
+            }
+        }
+    }
+    exit (Write-ValidationReport -ConfigPath $ConfigPath -Errors $errors.ToArray() -Warnings $warnings.ToArray() -Info $info.ToArray())
+}
 
 $config = Read-OnOffBoarderConfig -Path $ConfigPath
+$buildInfo = Get-OnOffBoarderBuildInfo -Os windows -ConfigPath $ConfigPath
+Write-Host (Format-OnOffBoarderBuildInfo $buildInfo)
 Write-Host "Config: $ConfigPath ($(@($config.apps).Count) apps)"
 $offline = @(Get-OfflineUpdatePackages -Config $config)
 if ($config.updates.windowsUpdate) { Write-Host "Windows Update: runs at first logon (up to $($config.updates.maxRounds) rounds)" }
@@ -64,10 +144,17 @@ elseif ($config.updates.offlinePackagesPath) {
 if ($config.disk.wipe) {
     Write-Warning "disk.wipe is true: the USB will ERASE disk $($config.disk.id) of every PC it boots, without asking."
 }
+if ($config.account.password) {
+    Write-Warning 'account.password is in plain text in the config file. Leave it empty and type it when you build, or use account.passwordFile.'
+}
 
-$payloadArgs = @{ Config = $config }
+# Password: -Password, then account.passwordFile, then account.password, then a prompt.
+$payloadArgs = @{ Config = $config; BuildInfo = $buildInfo }
 if ($PSBoundParameters.ContainsKey('Password')) {
     $payloadArgs.Password = $Password
+}
+elseif ($config.account.passwordFile) {
+    $payloadArgs.Password = Read-PasswordFile -Path $config.account.passwordFile
 }
 elseif ([string]::IsNullOrEmpty($config.account.password)) {
     $payloadArgs.Password = Read-Host -AsSecureString "Password for local account '$($config.account.name)' (empty = no password)"

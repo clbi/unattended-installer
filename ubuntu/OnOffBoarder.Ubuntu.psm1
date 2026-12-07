@@ -24,6 +24,7 @@ $script:Defaults = @{
         fullName     = ''
         password     = ''
         passwordHash = ''
+        passwordFile = ''
     }
     ssh          = @{
         installServer  = $false
@@ -95,6 +96,7 @@ function ConvertTo-UbuntuConfig {
             fullName     = [string](Get-PropertyValue $accIn 'fullName' $d.account.fullName)
             password     = [string](Get-PropertyValue $accIn 'password' $d.account.password)
             passwordHash = [string](Get-PropertyValue $accIn 'passwordHash' $d.account.passwordHash)
+            passwordFile = [string](Get-PropertyValue $accIn 'passwordFile' $d.account.passwordFile)
         }
         ssh          = @{
             installServer  = Get-PropertyValue $sshIn 'installServer' $d.ssh.installServer
@@ -153,8 +155,9 @@ function ConvertTo-UbuntuConfig {
     if ($cfg.account.passwordHash -and $cfg.account.passwordHash -notmatch '^\$(1|5|6|y|2[aby]?)\$\S+$') {
         $errors.Add('account.passwordHash must be a crypt hash such as the output of "openssl passwd -6", or be empty.')
     }
-    if ($cfg.account.passwordHash -and $cfg.account.password) {
-        $errors.Add('Set account.password or account.passwordHash, not both.')
+    $pwSources = @(@('password', 'passwordHash', 'passwordFile') | Where-Object { $cfg.account[$_] })
+    if ($pwSources.Count -gt 1) {
+        $errors.Add("Set only one of account.password, account.passwordHash and account.passwordFile (found $($pwSources -join ', ')).")
     }
 
     foreach ($flag in @(
@@ -258,6 +261,18 @@ function Read-UbuntuConfig {
     }
     $cfg = ConvertTo-UbuntuConfig -InputObject $obj
 
+    # A relative passwordFile is relative to the config file.
+    if ($cfg.account.passwordFile) {
+        $pwFile = $cfg.account.passwordFile
+        if (-not [System.IO.Path]::IsPathRooted($pwFile)) {
+            $pwFile = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Path).Path) $pwFile
+        }
+        if (-not (Test-Path -LiteralPath $pwFile -PathType Leaf)) {
+            throw "account.passwordFile not found: $pwFile"
+        }
+        $cfg.account.passwordFile = (Resolve-Path -LiteralPath $pwFile).Path
+    }
+
     # A relative offlinePackagesPath is relative to the config file.
     $pkgPath = $cfg.updates.offlinePackagesPath
     if ($pkgPath) {
@@ -307,6 +322,66 @@ function Get-OfflineDebLateCommands {
         "if [ -d $src ] && ls $src/*.deb >/dev/null 2>&1; then mkdir -p /target$dst && cp $src/*.deb /target$dst/; fi",
         "if ls /target$dst/*.deb >/dev/null 2>&1; then curtin in-target --target=/target -- sh -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y $dst/*.deb'; fi",
         "rm -rf /target$dst"
+    )
+}
+
+function ConvertTo-Base64Text {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    return [Convert]::ToBase64String((New-Object System.Text.UTF8Encoding($false)).GetBytes($Text))
+}
+
+function Get-ReceiptScriptBase64 {
+    # The receipt script with Unix line endings (a Windows checkout may have CRLF), base64 encoded.
+    $path = Join-Path (Join-Path $PSScriptRoot 'payload') 'onoffboarder-receipt.sh'
+    $text = [System.IO.File]::ReadAllText($path).Replace("`r`n", "`n")
+    return (ConvertTo-Base64Text $text)
+}
+
+function Format-BuildLine {
+    # Same text as Format-OnOffBoarderBuildInfo in common/, kept here so this module stands alone.
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$BuildInfo)
+    $text = "OnOffBoarder $($BuildInfo['version'])"
+    if ($BuildInfo['commit']) { $text += " ($($BuildInfo['commit']))" }
+    $text += ", built $($BuildInfo['builtAt'])"
+    if ($BuildInfo['config']) { $text += " from $($BuildInfo['config'])" }
+    return $text
+}
+
+function Get-ReceiptLateCommands {
+    <#
+    .SYNOPSIS
+        late-commands that install the receipt script into the new system,
+        write /var/log/onoffboarder/receipt.txt and copy it to the stick.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)][hashtable]$Config, [System.Collections.IDictionary]$BuildInfo)
+    $bin = '/usr/local/sbin/onoffboarder-receipt'
+    $cmds = New-Object System.Collections.Generic.List[string]
+    $cmds.Add("mkdir -p /target/usr/local/sbin /target/etc/onoffboarder")
+    $cmds.Add("echo $(Get-ReceiptScriptBase64) | base64 -d > /target$bin && chmod 755 /target$bin")
+    if ($BuildInfo) {
+        $cmds.Add("echo $(ConvertTo-Base64Text ((Format-BuildLine $BuildInfo) + "`n")) | base64 -d > /target/etc/onoffboarder/build.txt")
+    }
+    # Names are validated (letters, digits, + . -), so they are safe inside double quotes.
+    $apt = (@($Config.apps | Where-Object { $_.source -eq 'apt' } | ForEach-Object { $_.id }) -join ' ')
+    $snaps = (@($Config.apps | Where-Object { $_.source -eq 'snap' } | ForEach-Object { $_.id }) -join ' ')
+    $cmds.Add("curtin in-target --target=/target -- $bin write `"$apt`" `"$snaps`" || true")
+    $cmds.Add("sh /target$bin save /target/var/log/onoffboarder/receipt.txt || true")
+    return $cmds.ToArray()
+}
+
+function Get-ErrorCommands {
+    <#
+    .SYNOPSIS
+        error-commands: when the install fails, save the installer logs to the
+        stick's receipts folder so you can read them on another PC.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param()
+    return @(
+        "echo $(Get-ReceiptScriptBase64) | base64 -d > /tmp/onoffboarder-receipt; tar -czf /tmp/installer-logs.tar.gz -C /var/log installer 2>/dev/null; sh /tmp/onoffboarder-receipt save /tmp/installer-logs.tar.gz || true"
     )
 }
 
@@ -450,13 +525,17 @@ function New-AutoinstallYaml {
         Overrides the config password (for example from a prompt).
     .PARAMETER Salt
         Fixed salt for the password hash. Only for tests; normally random.
+    .PARAMETER BuildInfo
+        Build description from Get-OnOffBoarderBuildInfo, shown in a comment
+        and in the install receipt.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][hashtable]$Config,
         [securestring]$Password,
-        [string]$Salt
+        [string]$Salt,
+        [System.Collections.IDictionary]$BuildInfo
     )
 
     $q = { param($v) ConvertTo-YamlString $v }
@@ -480,7 +559,9 @@ function New-AutoinstallYaml {
     if (-not $realName) { $realName = $Config.account.name }
 
     $lines = New-Object System.Collections.Generic.List[string]
-    $lines.Add('# Generated by OnOffBoarder. Ubuntu autoinstall config (Subiquity, version 1).')
+    $generatedBy = 'OnOffBoarder'
+    if ($BuildInfo) { $generatedBy = Format-BuildLine $BuildInfo }
+    $lines.Add("# Generated by $generatedBy. Ubuntu autoinstall config (Subiquity, version 1).")
     $lines.Add('# The password is a SHA-512 crypt hash. Treat this file as secret anyway.')
     $lines.Add('version: 1')
     $lines.Add("locale: $(& $q $Config.locale)")
@@ -526,10 +607,18 @@ function New-AutoinstallYaml {
             $lines.Add("    classic: $(ConvertTo-YamlBool $app.classic)")
         }
     }
+    # Offline .debs first, so the receipt lists them as installed.
+    $late = New-Object System.Collections.Generic.List[string]
     if ($Config.updates.offlinePackagesPath) {
-        $lines.Add('late-commands:')
-        foreach ($c in (Get-OfflineDebLateCommands)) { $lines.Add("  - $(& $q $c)") }
+        foreach ($c in (Get-OfflineDebLateCommands)) { $late.Add($c) }
     }
+    $receiptArgs = @{ Config = $Config }
+    if ($BuildInfo) { $receiptArgs.BuildInfo = $BuildInfo }
+    foreach ($c in (Get-ReceiptLateCommands @receiptArgs)) { $late.Add($c) }
+    $lines.Add('late-commands:')
+    foreach ($c in $late) { $lines.Add("  - $(& $q $c)") }
+    $lines.Add('error-commands:')
+    foreach ($c in (Get-ErrorCommands)) { $lines.Add("  - $(& $q $c)") }
     $lines.Add("shutdown: 'reboot'")
 
     return ($lines -join "`n") + "`n"
@@ -595,6 +684,16 @@ function Write-Utf8File {
     [System.IO.File]::WriteAllText($Path, $Content, (New-Object System.Text.UTF8Encoding($false)))
 }
 
+function Get-StickInfoJson {
+    <# Content of onoffboarder-stick.json at the root of the stick: what it was built with. #>
+    [CmdletBinding()]
+    param([System.Collections.IDictionary]$BuildInfo)
+    $info = [ordered]@{ tool = 'OnOffBoarder' }
+    if ($BuildInfo) { foreach ($k in $BuildInfo.Keys) { $info[$k] = $BuildInfo[$k] } }
+    $info['receiptsFolder'] = 'receipts'
+    return (ConvertTo-Json -InputObject $info)
+}
+
 function Write-UbuntuPayload {
     <#
     .SYNOPSIS
@@ -609,15 +708,20 @@ function Write-UbuntuPayload {
         [Parameter(Mandatory)][hashtable]$Config,
         [Parameter(Mandatory)][string]$Destination,
         [securestring]$Password,
-        [string]$Salt
+        [string]$Salt,
+        [System.Collections.IDictionary]$BuildInfo
     )
 
     $yamlArgs = @{ Config = $Config }
     if ($PSBoundParameters.ContainsKey('Password')) { $yamlArgs.Password = $Password }
     if ($Salt) { $yamlArgs.Salt = $Salt }
+    if ($BuildInfo) { $yamlArgs.BuildInfo = $BuildInfo }
 
     $yamlPath = Join-Path $Destination 'autoinstall.yaml'
     Write-Utf8File -Path $yamlPath -Content (New-AutoinstallYaml @yamlArgs)
+
+    # Marks the stick, so the install can save its receipt (and logs on failure) to it.
+    Write-Utf8File -Path (Join-Path $Destination 'onoffboarder-stick.json') -Content (Get-StickInfoJson -BuildInfo $BuildInfo)
 
     $grub = Join-Path (Join-Path (Join-Path $Destination 'boot') 'grub') 'grub.cfg'
     if (Test-Path -LiteralPath $grub -PathType Leaf) {
@@ -640,4 +744,5 @@ function Write-UbuntuPayload {
 }
 
 Export-ModuleMember -Function ConvertTo-UbuntuConfig, Read-UbuntuConfig, New-CryptSalt, ConvertTo-Sha512CryptHash,
-New-AutoinstallYaml, Update-UbuntuGrubConfig, Write-UbuntuPayload, Get-OfflineDebPackages, Get-OfflineDebLateCommands
+New-AutoinstallYaml, Update-UbuntuGrubConfig, Write-UbuntuPayload, Get-OfflineDebPackages, Get-OfflineDebLateCommands,
+Get-ReceiptLateCommands, Get-ErrorCommands, Get-StickInfoJson

@@ -12,6 +12,8 @@
 param(
     [string]$AppsPath = (Join-Path $PSScriptRoot 'apps.json'),
     [string]$LogPath = (Join-Path $PSScriptRoot 'install-apps.log'),
+    # Per-app results, read by Write-InstallReceipt.ps1.
+    [string]$ResultPath = (Join-Path $PSScriptRoot 'apps-result.json'),
     [int]$WaitForWingetSeconds = 900
 )
 
@@ -47,6 +49,12 @@ function Read-AppsManifest {
         }
     }
     return @($result)
+}
+
+function Write-AppsResult {
+    param([Parameter(Mandatory)][string]$Path, [AllowEmptyCollection()][array]$Results)
+    $list = @($Results | ForEach-Object { [ordered]@{ Id = $_.Id; ExitCode = $_.ExitCode; Ok = [bool]$_.Ok } })
+    Set-Content -LiteralPath $Path -Value (ConvertTo-Json -InputObject $list -Depth 3) -Encoding UTF8
 }
 
 function Wait-Winget {
@@ -98,9 +106,11 @@ if ($MyInvocation.InvocationName -ne '.') {
         $winget = Wait-Winget -TimeoutSeconds $WaitForWingetSeconds
         if (-not $winget) {
             Write-Warning "winget did not become available within $WaitForWingetSeconds seconds. Run this script again later: $PSCommandPath"
+            Write-AppsResult -Path $ResultPath -Results @($apps | ForEach-Object { [pscustomobject]@{ Id = $_.id; ExitCode = 'winget missing'; Ok = $false } })
             exit 1
         }
         $results = Invoke-AppInstall -Winget $winget -Apps $apps
+        Write-AppsResult -Path $ResultPath -Results $results
         $results | Format-Table -AutoSize | Out-String | Write-Host
         $failed = @($results | Where-Object { -not $_.Ok })
         if ($failed.Count -gt 0) {

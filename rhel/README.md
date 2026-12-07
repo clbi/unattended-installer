@@ -31,7 +31,8 @@ The format is the same as the Ubuntu config where it can be.
 | `account.name` | Admin user (in the `wheel` group, so it can `sudo`), lowercase. `root` is locked | `admin` |
 | `account.fullName` | Display name (no `"` or `\`) | same as `name` |
 | `account.password` | Its password. Empty = you are prompted when building the stick | empty |
-| `account.passwordHash` | Instead of `password`: a hash from `openssl passwd -6` | empty |
+| `account.passwordHash` | Instead of `password`: a hash from `tools/New-PasswordHash.ps1` or `openssl passwd -6` | empty |
+| `account.passwordFile` | Instead of `password`: a DPAPI file (Windows only), see [Passwords](../README.md#passwords) | empty |
 | `ssh.installServer` | Install and start OpenSSH server, open port 22 | `false` |
 | `ssh.allowPassword` | Allow SSH password logins | `false` |
 | `ssh.authorizedKeys` | Public keys (`ssh-ed25519 AAAA... you@pc`) | `[]` |
@@ -68,6 +69,17 @@ are copied to `onoffboarder/rpms/` on the stick and installed at the end with
 
 > The password is stored as a SHA-512 crypt hash in `ks.cfg`. Treat the stick as
 > secret anyway: a weak password can be guessed from the hash.
+
+Check the config before you build. This catches misspelled keys (against
+`schemas/rhel.schema.json`), bad values and Flatpak ids that are not on
+Flathub, and changes nothing:
+
+```powershell
+./rhel/New-RhelUsb.ps1 -Validate -ConfigPath ./config/rhel.json
+```
+
+Add `-SkipOnlineChecks` to skip the Flathub lookups. dnf package names are not
+checked online because they depend on the release; use `dnf info <name>`.
 
 ## 2. Build the stick
 

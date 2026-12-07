@@ -43,6 +43,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'windows.example.json is not valid' }
           ./ubuntu/New-UbuntuUsb.ps1 -Validate -SkipOnlineChecks -ConfigPath config/ubuntu.example.json
           if ($LASTEXITCODE -ne 0) { throw 'ubuntu.example.json is not valid' }
+          ./rhel/New-RhelUsb.ps1 -Validate -SkipOnlineChecks -ConfigPath config/rhel.example.json
+          if ($LASTEXITCODE -ne 0) { throw 'rhel.example.json is not valid' }
       - name: Folder mode smoke test (Windows)
         run: |
           $pw = ConvertTo-SecureString 'Test123!' -AsPlainText -Force

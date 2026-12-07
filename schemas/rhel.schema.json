@@ -1,0 +1,186 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/clbi/unattended-installer/schemas/rhel.schema.json",
+  "title": "OnOffBoarder RHEL-family config",
+  "description": "Config for rhel/New-RhelUsb.ps1 (Fedora, RHEL, Rocky Linux, AlmaLinux). Check it with: ./rhel/New-RhelUsb.ps1 -Validate -ConfigPath <file>",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Path to this schema, for editor help."
+    },
+    "computerName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$",
+      "description": "Use 1-63 letters, digits or hyphens, not starting or ending with a hyphen."
+    },
+    "locale": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(_[A-Z]{2})?(\\.[A-Za-z0-9-]+)?(@[a-z]+)?$",
+      "description": "Use a Linux locale such as sv_SE.UTF-8."
+    },
+    "keyboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "layout": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]+(,[a-z0-9_]+)*$",
+          "description": "Use an X keyboard layout such as se."
+        },
+        "variant": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]*$",
+          "description": "Use an X keyboard variant such as nodeadkeys, or leave it empty."
+        }
+      }
+    },
+    "timeZone": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_+\\-]+(/[A-Za-z0-9_+\\-]+)*$",
+      "description": "Use an IANA time zone such as Europe/Stockholm."
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z_][a-z0-9_-]{0,31}$",
+          "description": "Use 1-32 lowercase letters, digits, _ or -."
+        },
+        "fullName": {
+          "type": "string",
+          "pattern": "^[^\\r\\n:\"\\\\]*$",
+          "description": "One line without :, double quotes or backslashes."
+        },
+        "password": {
+          "type": "string",
+          "description": "Plain text. Better: leave empty and use the prompt, -Password, passwordHash or passwordFile."
+        },
+        "passwordHash": {
+          "type": "string",
+          "pattern": "^(\\$(1|5|6|y|2[aby]?)\\$[./0-9A-Za-z$=,]+)?$",
+          "description": "Use a crypt hash from tools/New-PasswordHash.ps1 or openssl passwd -6."
+        },
+        "passwordFile": {
+          "type": "string",
+          "description": "File made on Windows with: Read-Host -AsSecureString | ConvertFrom-SecureString | Set-Content <file>"
+        }
+      }
+    },
+    "ssh": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "installServer": {
+          "type": "boolean"
+        },
+        "allowPassword": {
+          "type": "boolean"
+        },
+        "authorizedKeys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "disk": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "wipe": {
+          "type": "boolean"
+        },
+        "layout": {
+          "type": "string",
+          "enum": [
+            "lvm",
+            "plain",
+            "btrfs"
+          ],
+          "description": "btrfs works on Fedora only."
+        }
+      }
+    },
+    "apps": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^@?[A-Za-z0-9][A-Za-z0-9_.+-]*$",
+            "description": "Use a dnf package name such as git, or a group such as @development."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^@?[A-Za-z0-9][A-Za-z0-9_.+-]*$"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "dnf",
+                  "flatpak"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    "environment": {
+      "type": "string",
+      "pattern": "^([a-z0-9][a-z0-9-]*)?$",
+      "description": "Base environment id such as server-product-environment, or empty for the ISO's default."
+    },
+    "repoUrl": {
+      "type": "string",
+      "pattern": "^((https?|ftp|nfs)://[^\\s\"\\\\]+)?$",
+      "description": "Install packages from this URL instead of the stick, or leave it empty."
+    },
+    "updates": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "all",
+            "security",
+            "none"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "level": {
+              "type": "string",
+              "enum": [
+                "all",
+                "security",
+                "none"
+              ]
+            },
+            "automatic": {
+              "type": "boolean",
+              "description": "Install dnf-automatic to keep applying updates."
+            },
+            "offlinePackagesPath": {
+              "type": "string",
+              "description": "Folder with .rpm files to put on the stick, relative to the config file."
+            }
+          }
+        }
+      ]
+    }
+  }
+}

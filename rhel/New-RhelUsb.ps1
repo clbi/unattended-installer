@@ -6,7 +6,12 @@
     and Flatpak apps listed in your config.
 
 .DESCRIPTION
-    Three modes:
+    Four modes:
+
+    Validate mode (-Validate, works anywhere):
+        Checks the config against schemas/rhel.schema.json (catches typos in
+        key names), checks every value, and looks up Flatpak apps on Flathub.
+        Changes nothing. Exit code 0 = ready, 1 = errors.
 
     USB mode on Windows (-DiskNumber, elevated PowerShell):
     USB mode on Linux   (-Device, pwsh run as root):
@@ -36,6 +41,9 @@
 
 .EXAMPLE
     ./rhel/New-RhelUsb.ps1 -ConfigPath ./config/rhel.json -OutputPath ./out
+
+.EXAMPLE
+    ./rhel/New-RhelUsb.ps1 -Validate -ConfigPath ./config/rhel.json
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High', DefaultParameterSetName = 'Usb')]
 param(
@@ -54,6 +62,14 @@ param(
 
     [Parameter(Mandatory, ParameterSetName = 'Folder')]
     [string]$OutputPath,
+
+    # Only check the config (schema, values, Flatpak apps), then stop.
+    [Parameter(Mandatory, ParameterSetName = 'Validate')]
+    [switch]$Validate,
+
+    # With -Validate: do not look up Flatpak apps online.
+    [Parameter(ParameterSetName = 'Validate')]
+    [switch]$SkipOnlineChecks,
 
     [string]$ConfigPath = (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'config') 'rhel.json'),
 
@@ -75,8 +91,79 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'OnOffBoarder.Rhel.psm1') -Force
+Import-Module (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'common') 'OnOffBoarder.Common.psm1') -Force
+
+if ($Validate) {
+    $errors = New-Object System.Collections.Generic.List[string]
+    $warnings = New-Object System.Collections.Generic.List[string]
+    $info = New-Object System.Collections.Generic.List[string]
+    $raw = $null
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        $errors.Add("Config file not found: $ConfigPath")
+    }
+    else {
+        try { $raw = Read-JsonFile -Path $ConfigPath; $info.Add('valid JSON') }
+        catch { $errors.Add("Not valid JSON: $($_.Exception.Message)") }
+    }
+    if ($null -ne $raw) {
+        $schema = Read-JsonFile -Path (Get-OnOffBoarderSchemaPath -Os rhel)
+        $schemaErrors = @(Test-OnOffBoarderSchema -InputObject $raw -Schema $schema)
+        foreach ($e in $schemaErrors) { $errors.Add($e) }
+        if ($schemaErrors.Count -eq 0) { $info.Add('matches schemas/rhel.schema.json') }
+
+        $config = $null
+        try { $config = Read-RhelConfig -Path $ConfigPath }
+        catch {
+            foreach ($line in ($_.Exception.Message -split "`n")) {
+                $line = $line.Trim().TrimStart('-').Trim()
+                if ($line -and $line -notlike 'Invalid OnOffBoarder RHEL config*' -and -not $errors.Contains($line)) { $errors.Add($line) }
+            }
+        }
+        if ($config) {
+            $info.Add("$(@($config.apps).Count) app(s), updates during install: $($config.updates.level), automatic afterwards: $($config.updates.automatic)")
+            if ($config.account.password) {
+                $warnings.Add('account.password is in plain text in the config. Use account.passwordHash (tools/New-PasswordHash.ps1), account.passwordFile, or type it when you build.')
+            }
+            if ($config.account.passwordFile) {
+                try { $null = Read-PasswordFile -Path $config.account.passwordFile; $info.Add('account.passwordFile can be decrypted') }
+                catch { $errors.Add($_.Exception.Message) }
+            }
+            if ($config.disk.wipe) {
+                $warnings.Add('disk.wipe is true: the stick erases every disk of every PC it boots (except itself), without asking. Label it.')
+            }
+            if ($config.disk.layout -eq 'btrfs') {
+                $warnings.Add('disk.layout btrfs only works on Fedora. RHEL, Rocky and Alma need lvm or plain.')
+            }
+            if ($config.ssh.allowPassword) {
+                $warnings.Add('ssh.allowPassword is true: anyone who can reach the PC can try to guess the password over SSH.')
+            }
+            if ($config.updates.offlinePackagesPath -and @(Get-OfflineRpmPackages -Config $config).Count -eq 0) {
+                $warnings.Add("updates.offlinePackagesPath has no .rpm files: $($config.updates.offlinePackagesPath)")
+            }
+            $dnfCount = @($config.apps | Where-Object { $_.source -eq 'dnf' }).Count
+            if ($dnfCount -gt 0) {
+                $info.Add("$dnfCount dnf package(s) and group(s) not checked online (they depend on the release; check with dnf info <name>)")
+            }
+            $flatpaks = @($config.apps | Where-Object { $_.source -eq 'flatpak' })
+            if ($SkipOnlineChecks) {
+                if ($flatpaks.Count -gt 0) { $info.Add('Flatpak apps not checked online (-SkipOnlineChecks)') }
+            }
+            else {
+                foreach ($app in $flatpaks) {
+                    switch (Test-FlatpakAppId -Id $app.id) {
+                        'found' { $info.Add("Flatpak $($app.id) exists on Flathub") }
+                        'not-found' { $errors.Add("apps: Flatpak '$($app.id)' was not found on Flathub. Check the id on https://flathub.org") }
+                        default { $warnings.Add("apps: could not check Flatpak '$($app.id)' online.") }
+                    }
+                }
+            }
+        }
+    }
+    exit (Write-ValidationReport -ConfigPath $ConfigPath -Errors $errors.ToArray() -Warnings $warnings.ToArray() -Info $info.ToArray())
+}
 
 $config = Read-RhelConfig -Path $ConfigPath
+Write-Host (Format-OnOffBoarderBuildInfo (Get-OnOffBoarderBuildInfo -Os rhel -ConfigPath $ConfigPath))
 Write-Host "Config: $ConfigPath ($(@($config.apps).Count) apps)"
 Write-Host "Updates during install: $($config.updates.level) (automatic afterwards: $($config.updates.automatic))"
 $rpms = @(Get-OfflineRpmPackages -Config $config)
@@ -89,10 +176,16 @@ elseif ($config.updates.offlinePackagesPath) {
 if ($config.disk.wipe) {
     Write-Warning 'disk.wipe is true: the USB will ERASE every disk of every PC it boots, without asking.'
 }
+if ($config.account.password) {
+    Write-Warning 'account.password is in plain text in the config file. Use account.passwordHash (tools/New-PasswordHash.ps1) or type it when you build.'
+}
 
 $payloadArgs = @{ Config = $config; Label = $Label }
 if ($PSBoundParameters.ContainsKey('Password')) {
     $payloadArgs.Password = $Password
+}
+elseif ($config.account.passwordFile) {
+    $payloadArgs.Password = Read-PasswordFile -Path $config.account.passwordFile
 }
 elseif (-not $config.account.password -and -not $config.account.passwordHash) {
     $payloadArgs.Password = Read-Host -AsSecureString "Password for local account '$($config.account.name)'"

@@ -140,7 +140,7 @@ Describe 'ConvertTo-RhelConfig validation' {
         @{ Case = 'an upper case user'; Override = @{ account = @{ name = 'Admin'; password = 'x' } }; Message = '*account.name*' }
         @{ Case = 'a system user'; Override = @{ account = @{ name = 'root'; password = 'x' } }; Message = '*system account*' }
         @{ Case = 'quotes in the full name'; Override = @{ account = @{ name = 'admin'; fullName = 'A "B"'; password = 'x' } }; Message = '*fullName*' }
-        @{ Case = 'password and hash together'; Override = @{ account = @{ name = 'admin'; password = 'x'; passwordHash = '$6$a$b' } }; Message = '*not both*' }
+        @{ Case = 'password and hash together'; Override = @{ account = @{ name = 'admin'; password = 'x'; passwordHash = '$6$a$b' } }; Message = '*only one of*' }
         @{ Case = 'an unknown disk layout'; Override = @{ disk = @{ layout = 'zfs' } }; Message = '*disk.layout*' }
         @{ Case = 'a string for disk.wipe'; Override = @{ disk = @{ wipe = 'yes' } }; Message = '*disk.wipe*' }
         @{ Case = 'an unknown update level'; Override = @{ updates = @{ level = 'some' } }; Message = '*updates.level*' }

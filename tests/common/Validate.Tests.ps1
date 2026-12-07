@@ -6,6 +6,7 @@ BeforeAll {
     $creators = @{
         windows = Join-Path $repoRoot 'windows/New-WindowsUsb.ps1'
         ubuntu  = Join-Path $repoRoot 'ubuntu/New-UbuntuUsb.ps1'
+        rhel    = Join-Path $repoRoot 'rhel/New-RhelUsb.ps1'
     }
     function Invoke-Validate([string]$Os, [string]$ConfigPath) {
         $output = & $creators[$Os] -Validate -SkipOnlineChecks -ConfigPath $ConfigPath 6>&1 | Out-String
@@ -14,13 +15,13 @@ BeforeAll {
 }
 
 Describe '-Validate' {
-    It 'passes the example config for <_>' -TestCases @('windows', 'ubuntu') {
+    It 'passes the example config for <_>' -TestCases @('windows', 'ubuntu', 'rhel') {
         $r = Invoke-Validate $_ (Join-Path $repoRoot "config/$_.example.json")
         $r.Output | Should -BeLike '*No errors*'
         $r.ExitCode | Should -Be 0
     }
 
-    It 'fails with every problem listed for <_>' -TestCases @('windows', 'ubuntu') {
+    It 'fails with every problem listed for <_>' -TestCases @('windows', 'ubuntu', 'rhel') {
         $p = Join-Path $TestDrive "$_-bad.json"
         Set-Content -LiteralPath $p -Value '{ "computerName": "bad name!", "acount": { "name": "admin" }, "disk": { "wipe": "yes" } }'
         $r = Invoke-Validate $_ $p
@@ -30,7 +31,7 @@ Describe '-Validate' {
         $r.Output | Should -BeLike '*computerName*'
     }
 
-    It 'warns about a plain text password for <_>' -TestCases @('windows', 'ubuntu') {
+    It 'warns about a plain text password for <_>' -TestCases @('windows', 'ubuntu', 'rhel') {
         $p = Join-Path $TestDrive "$_-pw.json"
         Set-Content -LiteralPath $p -Value '{ "account": { "name": "admin", "password": "Secret123!" } }'
         $r = Invoke-Validate $_ $p

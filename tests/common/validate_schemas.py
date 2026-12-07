@@ -12,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
 def main():
-    for os_name in ("windows", "ubuntu"):
+    for os_name in ("windows", "ubuntu", "rhel"):
         schema = json.loads((ROOT / "schemas" / f"{os_name}.schema.json").read_text(encoding="utf-8"))
         jsonschema.Draft7Validator.check_schema(schema)
         example = json.loads((ROOT / "config" / f"{os_name}.example.json").read_text(encoding="utf-8"))

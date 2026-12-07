@@ -30,6 +30,7 @@ $script:Defaults = @{
         fullName     = ''
         password     = ''
         passwordHash = ''
+        passwordFile = ''
     }
     ssh          = @{
         installServer  = $false
@@ -104,6 +105,7 @@ function ConvertTo-RhelConfig {
             fullName     = [string](Get-PropertyValue $accIn 'fullName' $d.account.fullName)
             password     = [string](Get-PropertyValue $accIn 'password' $d.account.password)
             passwordHash = [string](Get-PropertyValue $accIn 'passwordHash' $d.account.passwordHash)
+            passwordFile = [string](Get-PropertyValue $accIn 'passwordFile' $d.account.passwordFile)
         }
         ssh          = @{
             installServer  = Get-PropertyValue $sshIn 'installServer' $d.ssh.installServer
@@ -160,8 +162,9 @@ function ConvertTo-RhelConfig {
     if ($cfg.account.passwordHash -and $cfg.account.passwordHash -notmatch '^\$(1|5|6|y|2[aby]?)\$[./0-9A-Za-z$=,]+$') {
         $errors.Add('account.passwordHash must be a crypt hash such as the output of "openssl passwd -6", or be empty.')
     }
-    if ($cfg.account.passwordHash -and $cfg.account.password) {
-        $errors.Add('Set account.password or account.passwordHash, not both.')
+    $pwSources = @(@('password', 'passwordHash', 'passwordFile') | Where-Object { $cfg.account[$_] })
+    if ($pwSources.Count -gt 1) {
+        $errors.Add("Set only one of account.password, account.passwordHash and account.passwordFile (found $($pwSources -join ', ')).")
     }
 
     foreach ($flag in @(
@@ -256,6 +259,18 @@ function Read-RhelConfig {
         throw "Config file $Path is not valid JSON: $($_.Exception.Message)"
     }
     $cfg = ConvertTo-RhelConfig -InputObject $obj
+
+    # A relative passwordFile is relative to the config file.
+    if ($cfg.account.passwordFile) {
+        $pwFile = $cfg.account.passwordFile
+        if (-not [System.IO.Path]::IsPathRooted($pwFile)) {
+            $pwFile = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Path).Path) $pwFile
+        }
+        if (-not (Test-Path -LiteralPath $pwFile -PathType Leaf)) {
+            throw "account.passwordFile not found: $pwFile"
+        }
+        $cfg.account.passwordFile = (Resolve-Path -LiteralPath $pwFile).Path
+    }
 
     # A relative offlinePackagesPath is relative to the config file.
     $pkgPath = $cfg.updates.offlinePackagesPath

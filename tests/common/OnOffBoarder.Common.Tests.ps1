@@ -29,7 +29,7 @@ Describe 'Version' {
 }
 
 Describe 'Test-OnOffBoarderSchema' {
-    It 'accepts the example config for <_>' -TestCases @('windows', 'ubuntu') {
+    It 'accepts the example config for <_>' -TestCases @('windows', 'ubuntu', 'rhel') {
         $raw = Read-JsonFile -Path (Join-Path $repoRoot "config/$_.example.json")
         Test-OnOffBoarderSchema -InputObject $raw -Schema (Get-Schema $_) | Should -BeNullOrEmpty
     }

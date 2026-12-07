@@ -1,4 +1,5 @@
 {
+  "$schema": "../schemas/rhel.schema.json",
   "computerName": "rhel-pc",
   "locale": "en_US.UTF-8",
   "keyboard": {

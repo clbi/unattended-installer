@@ -22,7 +22,10 @@
     "layout": "lvm"
   },
   "source": "",
-  "updates": "security",
+  "updates": {
+    "level": "all",
+    "offlinePackagesPath": ""
+  },
   "apps": [
     "git",
     "curl",

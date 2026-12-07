@@ -147,10 +147,20 @@ The format follows the Windows config where it can (`computerName`, `timeZone`,
 | `disk.wipe` | **Erase** the largest disk without asking | `false` |
 | `disk.layout` | `lvm`, `direct` or `zfs` | `lvm` |
 | `source` | Install source id, e.g. `ubuntu-desktop` (full) or `ubuntu-desktop-minimal`. Empty = the ISO's default | empty |
-| `updates` | `security` or `all` | `security` |
+| `updates.level` | Updates the installer applies before the first boot: `all` or `security` (a plain string `"updates": "all"` also works) | `all` |
+| `updates.offlinePackagesPath` | Folder with `.deb` files to put on the stick and install (relative to the config file). Empty = none | empty |
 | `apps` | apt package names (`"git"`) or `{ "id": "code", "source": "snap", "classic": true, "channel": "stable" }` | `[]` |
 
 Find apt names with `apt search <name>` and snaps with `snap find <name>`.
+
+**Updates.** With `updates.level` `all` (the default) the installer downloads
+and applies every pending update before the first boot, so the PC starts fully
+patched. Ubuntu's `unattended-upgrades` then keeps security updates coming.
+Snaps refresh themselves. To put packages on the stick, download them (for
+example `apt download <package>` on a machine with the same Ubuntu release)
+into a folder and set `updates.offlinePackagesPath`. They are copied to
+`onoffboarder/debs/` on the stick and installed at the end of the install with
+`apt-get install`, which pulls any missing dependencies from the network.
 
 > **`disk.wipe`.** With `false`, the installer stops once and asks
 > *Continue with autoinstall?* before it touches a disk; type `yes`. With
@@ -200,6 +210,7 @@ use Rufus' ISO mode or Ventoy instead.
 ```
 autoinstall.yaml       answers for the Ubuntu installer
 boot/grub/grub.cfg     timeout 5 s; "autoinstall" kernel argument if disk.wipe is true
+onoffboarder/debs/     .deb files, only with updates.offlinePackagesPath
 (everything else from the ISO)
 ```
 

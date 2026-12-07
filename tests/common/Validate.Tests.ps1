@@ -22,7 +22,7 @@ Describe '-Validate' {
 
     It 'fails with every problem listed for <_>' -TestCases @('windows', 'ubuntu') {
         $p = Join-Path $TestDrive "$_-bad.json"
-        Set-Content -LiteralPath $p -Value '{ "computerName": "-bad-", "acount": { "name": "admin" }, "disk": { "wipe": "yes" } }'
+        Set-Content -LiteralPath $p -Value '{ "computerName": "bad name!", "acount": { "name": "admin" }, "disk": { "wipe": "yes" } }'
         $r = Invoke-Validate $_ $p
         $r.ExitCode | Should -Be 1
         $r.Output | Should -BeLike "*acount: unknown key*Did you mean 'account'?*"

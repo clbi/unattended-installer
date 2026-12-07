@@ -6,7 +6,7 @@ BeforeAll {
 
     function Get-Schema([string]$Os) { Read-JsonFile -Path (Join-Path $repoRoot "schemas/$Os.schema.json") }
     function Test-Json5([string]$Json, [string]$Os) {
-        , @(Test-OnOffBoarderSchema -InputObject ($Json | ConvertFrom-Json) -Schema (Get-Schema $Os))
+        Test-OnOffBoarderSchema -InputObject ($Json | ConvertFrom-Json) -Schema (Get-Schema $Os)
     }
 }
 
@@ -35,13 +35,13 @@ Describe 'Test-OnOffBoarderSchema' {
     }
 
     It 'points out a misspelled key and suggests the right one' {
-        $errors = Test-Json5 '{ "account": { "pasword": "x" } }' windows
+        $errors = @(Test-Json5 '{ "account": { "pasword": "x" } }' windows)
         $errors.Count | Should -Be 1
         $errors[0] | Should -BeLike "account.pasword: unknown key*Did you mean 'password'?*"
     }
 
     It 'reports wrong types, enums, ranges and formats with the path' {
-        $errors = Test-Json5 '{ "disk": { "wipe": "yes" }, "architecture": "x86", "updates": { "maxRounds": 50 }, "computerName": "MY_PC" }' windows
+        $errors = @(Test-Json5 '{ "disk": { "wipe": "yes" }, "architecture": "x86", "updates": { "maxRounds": 50 }, "computerName": "MY_PC" }' windows)
         $errors | Should -Contain "disk.wipe: must be boolean, not string 'yes'."
         @($errors | Where-Object { $_ -like "architecture: 'x86' is not allowed*" }).Count | Should -Be 1
         $errors | Should -Contain 'updates.maxRounds: must be 20 or less, not 50.'
@@ -49,15 +49,15 @@ Describe 'Test-OnOffBoarderSchema' {
     }
 
     It 'checks app entries that are strings or objects' {
-        (Test-Json5 '{ "apps": [ "Mozilla.Firefox", { "id": "7zip.7zip", "enabled": false } ] }' windows).Count | Should -Be 0
-        $errors = Test-Json5 '{ "apps": [ { "id": "7zip.7zip", "enable": false }, 42 ] }' windows
+        @(Test-Json5 '{ "apps": [ "Mozilla.Firefox", { "id": "7zip.7zip", "enabled": false } ] }' windows).Count | Should -Be 0
+        $errors = @(Test-Json5 '{ "apps": [ { "id": "7zip.7zip", "enable": false }, 42 ] }' windows)
         @($errors | Where-Object { $_ -like "apps``[0``].enable: unknown key*Did you mean 'enabled'?*" }).Count | Should -Be 1
         @($errors | Where-Object { $_ -like 'apps`[1`]: must be string or object, not integer.' }).Count | Should -Be 1
     }
 
     It 'accepts Ubuntu updates as a string or an object' {
-        (Test-Json5 '{ "updates": "security" }' ubuntu).Count | Should -Be 0
-        (Test-Json5 '{ "updates": { "level": "all", "offlinePackagesPath": "debs" } }' ubuntu).Count | Should -Be 0
+        @(Test-Json5 '{ "updates": "security" }' ubuntu).Count | Should -Be 0
+        @(Test-Json5 '{ "updates": { "level": "all", "offlinePackagesPath": "debs" } }' ubuntu).Count | Should -Be 0
         @(Test-Json5 '{ "updates": "sometimes" }' ubuntu)[0] | Should -BeLike "updates: 'sometimes' is not allowed*"
     }
 

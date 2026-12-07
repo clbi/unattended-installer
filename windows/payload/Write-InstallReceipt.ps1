@@ -100,7 +100,12 @@ function Get-InstallReceipt {
     if ($build -and $build.PSObject.Properties['version']) {
         $builtWith = "OnOffBoarder $($build.version)"
         if ($build.PSObject.Properties['commit'] -and $build.commit) { $builtWith += " ($($build.commit))" }
-        if ($build.PSObject.Properties['builtAt']) { $builtWith += ", built $($build.builtAt)" }
+        if ($build.PSObject.Properties['builtAt']) {
+            # PowerShell 7 turns ISO dates in JSON into DateTime; keep the UTC text form.
+            $at = $build.builtAt
+            if ($at -is [datetime]) { $at = $at.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+            $builtWith += ", built $at"
+        }
         if ($build.PSObject.Properties['config'] -and $build.config) { $builtWith += " from $($build.config)" }
     }
 

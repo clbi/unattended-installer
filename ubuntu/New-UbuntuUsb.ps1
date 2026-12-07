@@ -5,7 +5,12 @@
     together with the apt packages and snaps listed in your config.
 
 .DESCRIPTION
-    Three modes:
+    Four modes:
+
+    Validate mode (-Validate, works anywhere):
+        Checks the config against schemas/ubuntu.schema.json (catches typos
+        in key names), checks every value, and looks up the apt packages and
+        snaps online. Changes nothing. Exit code 0 = ready, 1 = errors.
 
     USB mode on Windows (-DiskNumber, elevated PowerShell):
     USB mode on Linux   (-Device, pwsh run as root):
@@ -32,6 +37,9 @@
 
 .EXAMPLE
     ./ubuntu/New-UbuntuUsb.ps1 -ConfigPath ./config/ubuntu.json -OutputPath ./out
+
+.EXAMPLE
+    ./ubuntu/New-UbuntuUsb.ps1 -Validate -ConfigPath ./config/ubuntu.json
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High', DefaultParameterSetName = 'Usb')]
 param(
@@ -51,6 +59,14 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Folder')]
     [string]$OutputPath,
 
+    # Only check the config (schema, values, apt packages and snaps), then stop.
+    [Parameter(Mandatory, ParameterSetName = 'Validate')]
+    [switch]$Validate,
+
+    # With -Validate: do not look up packages and snaps online.
+    [Parameter(ParameterSetName = 'Validate')]
+    [switch]$SkipOnlineChecks,
+
     [string]$ConfigPath = (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'config') 'ubuntu.json'),
 
     # Password for the local account. If omitted and the config has none, you are prompted.
@@ -67,8 +83,74 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'OnOffBoarder.Ubuntu.psm1') -Force
+Import-Module (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'common') 'OnOffBoarder.Common.psm1') -Force
+
+if ($Validate) {
+    $errors = New-Object System.Collections.Generic.List[string]
+    $warnings = New-Object System.Collections.Generic.List[string]
+    $info = New-Object System.Collections.Generic.List[string]
+    $raw = $null
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        $errors.Add("Config file not found: $ConfigPath")
+    }
+    else {
+        try { $raw = Read-JsonFile -Path $ConfigPath; $info.Add('valid JSON') }
+        catch { $errors.Add("Not valid JSON: $($_.Exception.Message)") }
+    }
+    if ($null -ne $raw) {
+        $schema = Read-JsonFile -Path (Get-OnOffBoarderSchemaPath -Os ubuntu)
+        $schemaErrors = @(Test-OnOffBoarderSchema -InputObject $raw -Schema $schema)
+        foreach ($e in $schemaErrors) { $errors.Add($e) }
+        if ($schemaErrors.Count -eq 0) { $info.Add('matches schemas/ubuntu.schema.json') }
+
+        $config = $null
+        try { $config = Read-UbuntuConfig -Path $ConfigPath }
+        catch {
+            foreach ($line in ($_.Exception.Message -split "`n")) {
+                $line = $line.Trim().TrimStart('-').Trim()
+                if ($line -and $line -notlike 'Invalid OnOffBoarder Ubuntu config*' -and -not $errors.Contains($line)) { $errors.Add($line) }
+            }
+        }
+        if ($config) {
+            $info.Add("$(@($config.apps).Count) app(s), updates during install: $($config.updates.level)")
+            if ($config.account.password) {
+                $warnings.Add('account.password is in plain text in the config. Use account.passwordHash (tools/New-PasswordHash.ps1), account.passwordFile, or type it when you build.')
+            }
+            if ($config.account.passwordFile) {
+                try { $null = Read-PasswordFile -Path $config.account.passwordFile; $info.Add('account.passwordFile can be decrypted') }
+                catch { $errors.Add($_.Exception.Message) }
+            }
+            if ($config.disk.wipe) {
+                $warnings.Add('disk.wipe is true: the stick erases the largest disk of every PC it boots, without asking. Label it.')
+            }
+            if ($config.ssh.allowPassword) {
+                $warnings.Add('ssh.allowPassword is true: anyone who can reach the PC can try to guess the password over SSH.')
+            }
+            if ($config.updates.offlinePackagesPath -and @(Get-OfflineDebPackages -Config $config).Count -eq 0) {
+                $warnings.Add("updates.offlinePackagesPath has no .deb files: $($config.updates.offlinePackagesPath)")
+            }
+            if ($SkipOnlineChecks) {
+                $info.Add('packages and snaps not checked online (-SkipOnlineChecks)')
+            }
+            else {
+                foreach ($app in $config.apps) {
+                    if ($app.source -eq 'snap') { $result = Test-SnapName -Name $app.id; $what = 'snap' }
+                    else { $result = Test-AptPackageName -Name $app.id; $what = 'apt package' }
+                    switch ($result) {
+                        'found' { $info.Add("$what $($app.id) exists") }
+                        'not-found' { $errors.Add("apps: $what '$($app.id)' was not found in Ubuntu's archive or the Snap Store. Check the name with: $(if ($what -eq 'snap') { 'snap find' } else { 'apt search' }) $($app.id)") }
+                        default { $warnings.Add("apps: could not check $what '$($app.id)' online.") }
+                    }
+                }
+            }
+        }
+    }
+    exit (Write-ValidationReport -ConfigPath $ConfigPath -Errors $errors.ToArray() -Warnings $warnings.ToArray() -Info $info.ToArray())
+}
 
 $config = Read-UbuntuConfig -Path $ConfigPath
+$buildInfo = Get-OnOffBoarderBuildInfo -Os ubuntu -ConfigPath $ConfigPath
+Write-Host (Format-OnOffBoarderBuildInfo $buildInfo)
 Write-Host "Config: $ConfigPath ($(@($config.apps).Count) apps)"
 Write-Host "Updates during install: $($config.updates.level)"
 $debs = @(Get-OfflineDebPackages -Config $config)
@@ -81,10 +163,17 @@ elseif ($config.updates.offlinePackagesPath) {
 if ($config.disk.wipe) {
     Write-Warning 'disk.wipe is true: the USB will ERASE the largest disk of every PC it boots, without asking.'
 }
+if ($config.account.password) {
+    Write-Warning 'account.password is in plain text in the config file. Use account.passwordHash (tools/New-PasswordHash.ps1) or type it when you build.'
+}
 
-$payloadArgs = @{ Config = $config }
+# Password: -Password, then account.passwordFile, then the config's hash or password, then a prompt.
+$payloadArgs = @{ Config = $config; BuildInfo = $buildInfo }
 if ($PSBoundParameters.ContainsKey('Password')) {
     $payloadArgs.Password = $Password
+}
+elseif ($config.account.passwordFile) {
+    $payloadArgs.Password = Read-PasswordFile -Path $config.account.passwordFile
 }
 elseif (-not $config.account.password -and -not $config.account.passwordHash) {
     $payloadArgs.Password = Read-Host -AsSecureString "Password for local account '$($config.account.name)'"
@@ -93,8 +182,8 @@ elseif (-not $config.account.password -and -not $config.account.passwordHash) {
 if ($PSCmdlet.ParameterSetName -eq 'Folder') {
     New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
     $yaml = Write-UbuntuPayload @payloadArgs -Destination $OutputPath
-    Write-Host "Wrote $yaml"
-    Write-Host 'Copy it to the root of an Ubuntu USB stick (next to the casper folder).'
+    Write-Host "Wrote $yaml and onoffboarder-stick.json"
+    Write-Host 'Copy both to the root of an Ubuntu USB stick (next to the casper folder).'
     if ($debs.Count -gt 0) {
         Write-Host 'Copy the onoffboarder folder (offline .deb packages) to the root of the stick too.'
     }

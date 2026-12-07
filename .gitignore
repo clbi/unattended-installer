@@ -6,3 +6,7 @@ out/
 # Downloaded update packages
 *.msu
 *.cab
+
+# Encrypted password files (tools/New-PasswordFile.ps1) and VM test files
+*.secret
+vm-test/

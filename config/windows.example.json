@@ -1,4 +1,5 @@
 {
+  "$schema": "../schemas/windows.schema.json",
   "computerName": "*",
   "architecture": "amd64",
   "edition": "Windows 11 Pro",
@@ -13,7 +14,9 @@
   "account": {
     "name": "admin",
     "password": "",
-    "autoLogon": true
+    "passwordFile": "",
+    "autoLogon": true,
+    "forcePasswordChange": false
   },
   "disk": {
     "wipe": false,

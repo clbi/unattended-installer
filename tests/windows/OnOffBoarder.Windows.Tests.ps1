@@ -66,6 +66,25 @@ Describe 'Read-OnOffBoarderConfig' {
         $cfg.architecture | Should -Be 'amd64'
         $cfg.disk.wipe | Should -BeFalse
         @($cfg.apps).Count | Should -Be 0
+        $cfg.updates.windowsUpdate | Should -BeTrue
+        $cfg.updates.includeDrivers | Should -BeFalse
+        $cfg.updates.maxRounds | Should -Be 5
+        $cfg.updates.offlinePackagesPath | Should -Be ''
+    }
+
+    It 'resolves a relative offlinePackagesPath against the config folder' {
+        $dir = Join-Path $TestDrive 'cfgdir'
+        New-Item -ItemType Directory -Path (Join-Path $dir 'patches') -Force | Out-Null
+        $p = Join-Path $dir 'windows.json'
+        Set-Content -Path $p -Value '{ "updates": { "offlinePackagesPath": "patches" } }'
+        $cfg = Read-OnOffBoarderConfig -Path $p
+        $cfg.updates.offlinePackagesPath | Should -Be (Resolve-Path (Join-Path $dir 'patches')).Path
+    }
+
+    It 'fails clearly when the offline packages folder is missing' {
+        $p = Join-Path $TestDrive 'nofolder.json'
+        Set-Content -Path $p -Value '{ "updates": { "offlinePackagesPath": "does-not-exist" } }'
+        { Read-OnOffBoarderConfig -Path $p } | Should -Throw '*offlinePackagesPath*not found*'
     }
 }
 
@@ -81,6 +100,10 @@ Describe 'ConvertTo-OnOffBoarderConfig validation' {
         @{ Case = 'a negative disk id'; Override = @{ disk = @{ id = -1 } }; Message = '*disk.id*' }
         @{ Case = 'an app id with shell characters'; Override = @{ apps = @('Foo; rm -rf') }; Message = '*apps`[0`]*' }
         @{ Case = 'an unknown app source'; Override = @{ apps = @(@{ id = 'Foo.Bar'; source = 'choco' }) }; Message = '*source*' }
+        @{ Case = 'a non-boolean windowsUpdate'; Override = @{ updates = @{ windowsUpdate = 'yes' } }; Message = '*updates.windowsUpdate*' }
+        @{ Case = 'a non-boolean includeDrivers'; Override = @{ updates = @{ includeDrivers = 1 } }; Message = '*updates.includeDrivers*' }
+        @{ Case = 'zero update rounds'; Override = @{ updates = @{ maxRounds = 0 } }; Message = '*updates.maxRounds*' }
+        @{ Case = 'too many update rounds'; Override = @{ updates = @{ maxRounds = 99 } }; Message = '*updates.maxRounds*' }
     ) {
         { Get-TestConfig -Override $Override } | Should -Throw $Message
     }
@@ -209,9 +232,32 @@ Describe 'New-UnattendXml' {
         (Select-Unattend $p '//u:AutoLogon/u:LogonCount')[0].InnerText | Should -Be '1'
     }
 
-    It 'skips first logon commands when there are no apps' {
+    It 'runs apps first, then updates' {
+        $p = Get-UnattendDoc (Get-TestConfig)
+        $lines = @((Select-Unattend $p '//u:FirstLogonCommands/u:SynchronousCommand/u:CommandLine') | ForEach-Object { $_.InnerText })
+        $lines.Count | Should -Be 2
+        $lines[0] | Should -BeLike '*Install-Apps.ps1*'
+        $lines[1] | Should -BeLike '*C:\OnOffBoarder\Install-Updates.ps1*'
+        @((Select-Unattend $p '//u:FirstLogonCommands/u:SynchronousCommand/u:Order') | ForEach-Object { $_.InnerText }) | Should -Be @('1', '2')
+    }
+
+    It 'runs only updates when there are no apps' {
         $p = Get-UnattendDoc (Get-TestConfig -Override @{ apps = @() })
+        $lines = @((Select-Unattend $p '//u:FirstLogonCommands/u:SynchronousCommand/u:CommandLine') | ForEach-Object { $_.InnerText })
+        $lines.Count | Should -Be 1
+        $lines[0] | Should -BeLike '*Install-Updates.ps1*'
+    }
+
+    It 'skips first logon commands when there are no apps and updates are off' {
+        $p = Get-UnattendDoc (Get-TestConfig -Override @{ apps = @(); updates = @{ windowsUpdate = $false } })
         (Select-Unattend $p '//u:FirstLogonCommands').Count | Should -Be 0
+    }
+
+    It 'still runs the updater for offline packages when Windows Update is off' {
+        $cfg = Get-TestConfig -Override @{ apps = @(); updates = @{ windowsUpdate = $false } }
+        $cfg.updates.offlinePackagesPath = $TestDrive
+        $p = Get-UnattendDoc $cfg
+        (Select-Unattend $p '//u:FirstLogonCommands/u:SynchronousCommand/u:CommandLine')[0].InnerText | Should -BeLike '*Install-Updates.ps1*'
     }
 
     It 'skips auto logon when disabled' {
@@ -232,6 +278,32 @@ Describe 'Write-OnOffBoarderPayload' {
         $apps = Get-Content (Join-Path $oem 'apps.json') -Raw | ConvertFrom-Json
         @($apps).Count | Should -Be 2
         $apps[0].id | Should -Be 'Mozilla.Firefox'
+    }
+
+    It 'writes the updater and its settings' {
+        $dest = Join-Path $TestDrive 'usb-upd'
+        $oem = Write-OnOffBoarderPayload -Config (Get-TestConfig -Override @{ updates = @{ includeDrivers = $true; maxRounds = 3 } }) -Destination $dest
+        Join-Path $oem 'Install-Updates.ps1' | Should -Exist
+        $u = Get-Content (Join-Path $oem 'updates.json') -Raw | ConvertFrom-Json
+        $u.windowsUpdate | Should -BeTrue
+        $u.includeDrivers | Should -BeTrue
+        $u.maxRounds | Should -Be 3
+        Join-Path $oem 'updates' | Should -Not -Exist
+    }
+
+    It 'copies offline .msu and .cab packages, and nothing else' {
+        $src = Join-Path $TestDrive 'patches'
+        New-Item -ItemType Directory -Path $src -Force | Out-Null
+        foreach ($n in '01-ssu.cab', '02-lcu.msu', 'notes.txt') { Set-Content -Path (Join-Path $src $n) -Value 'x' }
+        $cfg = Get-TestConfig
+        $cfg.updates.offlinePackagesPath = $src
+
+        (Get-OfflineUpdatePackages -Config $cfg).Name | Should -Be @('01-ssu.cab', '02-lcu.msu')
+
+        $oem = Write-OnOffBoarderPayload -Config $cfg -Destination (Join-Path $TestDrive 'usb-offline')
+        Join-Path $oem 'updates/01-ssu.cab' | Should -Exist
+        Join-Path $oem 'updates/02-lcu.msu' | Should -Exist
+        Join-Path $oem 'updates/notes.txt' | Should -Not -Exist
     }
 
     It 'leaves disabled apps out of apps.json' {

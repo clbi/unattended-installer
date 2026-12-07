@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
     Creates a bootable USB stick that installs Windows unattended and then
-    installs the apps listed in your config with winget.
+    installs the apps listed in your config with winget, then Windows updates.
 
 .DESCRIPTION
     Two modes:
@@ -51,6 +51,16 @@ Import-Module (Join-Path $PSScriptRoot 'OnOffBoarder.Windows.psm1') -Force
 
 $config = Read-OnOffBoarderConfig -Path $ConfigPath
 Write-Host "Config: $ConfigPath ($(@($config.apps).Count) apps)"
+$offline = @(Get-OfflineUpdatePackages -Config $config)
+if ($config.updates.windowsUpdate) { Write-Host "Windows Update: runs at first logon (up to $($config.updates.maxRounds) rounds)" }
+else { Write-Host 'Windows Update: off (updates.windowsUpdate is false)' }
+if ($offline.Count -gt 0) {
+    $mb = [math]::Round((($offline | Measure-Object Length -Sum).Sum) / 1MB)
+    Write-Host "Offline update packages: $($offline.Count) ($mb MB) from $($config.updates.offlinePackagesPath)"
+}
+elseif ($config.updates.offlinePackagesPath) {
+    Write-Warning "updates.offlinePackagesPath has no .msu or .cab files: $($config.updates.offlinePackagesPath)"
+}
 if ($config.disk.wipe) {
     Write-Warning "disk.wipe is true: the USB will ERASE disk $($config.disk.id) of every PC it boots, without asking."
 }
@@ -86,6 +96,12 @@ if ($disk.IsBoot -or $disk.IsSystem) {
 }
 if ($disk.BusType -ne 'USB' -and -not $AllowNonUsbDisk) {
     throw "Disk $DiskNumber ($($disk.FriendlyName)) has BusType '$($disk.BusType)', not USB. Use -AllowNonUsbDisk if you are sure."
+}
+
+# FAT32 cannot hold files of 4 GB or more. Check before erasing anything.
+$tooBig = @($offline | Where-Object { $_.Length -ge 4GB })
+if ($tooBig.Count -gt 0) {
+    throw "Offline update packages of 4 GB or more do not fit on a FAT32 stick: $(($tooBig.Name) -join ', ')"
 }
 
 $sizeGb = [math]::Round($disk.Size / 1GB, 1)

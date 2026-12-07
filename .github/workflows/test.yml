@@ -42,3 +42,4 @@ jobs:
           ./windows/New-WindowsUsb.ps1 -ConfigPath config/windows.example.json -OutputPath out -Password $pw
           [xml](Get-Content out/autounattend.xml -Raw) | Out-Null
           if (-not (Test-Path 'out/sources/$OEM$/$1/OnOffBoarder/Install-Apps.ps1')) { throw 'payload missing' }
+          if (-not (Test-Path 'out/sources/$OEM$/$1/OnOffBoarder/Install-Updates.ps1')) { throw 'updater missing' }

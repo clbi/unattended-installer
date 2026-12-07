@@ -20,6 +20,12 @@
     "id": 0
   },
   "bypassHardwareChecks": false,
+  "updates": {
+    "windowsUpdate": true,
+    "includeDrivers": false,
+    "maxRounds": 5,
+    "offlinePackagesPath": ""
+  },
   "apps": [
     "Mozilla.Firefox",
     "7zip.7zip",

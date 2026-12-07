@@ -11,6 +11,8 @@ a PC was set up with.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-07
+
 ### Added
 
 - Kickstart USB creator for Fedora, RHEL, Rocky Linux and AlmaLinux

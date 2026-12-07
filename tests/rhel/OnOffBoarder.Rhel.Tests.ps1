@@ -83,7 +83,7 @@ submenu 'Troubleshooting -->' {
 Describe 'Read-RhelConfig' {
     It 'accepts the example config' {
         $cfg = Read-RhelConfig -Path $examplePath
-        $cfg.locale | Should -Be 'sv_SE.UTF-8'
+        $cfg.locale | Should -Be 'en_US.UTF-8'
         $cfg.keyboard.layout | Should -Be 'se'
         $cfg.timeZone | Should -Be 'Europe/Stockholm'
         $cfg.account.fullName | Should -Be ('Administrat' + [char]0xF6 + 'r')

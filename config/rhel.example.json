@@ -1,6 +1,6 @@
 {
   "computerName": "rhel-pc",
-  "locale": "sv_SE.UTF-8",
+  "locale": "en_US.UTF-8",
   "keyboard": {
     "layout": "se",
     "variant": ""

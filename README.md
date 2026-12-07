@@ -27,6 +27,11 @@ notepad config\windows.json
 | `edition` | Image name in the ISO, e.g. `Windows 11 Pro`. Empty = Setup asks | empty |
 | `productKey` | Product key. Empty = use the PC's firmware key or ask | empty |
 | `locale.*` | `uiLanguage`, `inputLocale`, `systemLocale`, `userLocale`, e.g. `sv-SE` | `en-US` |
+
+The example config installs Windows in English (`uiLanguage` `en-US`) with a
+Swedish keyboard, Swedish formats and Swedish time zone. `uiLanguage` must be a
+language that is on the ISO, so use an English (or multi-language) ISO, or set
+it to `sv-SE` with a Swedish ISO.
 | `timeZone` | Windows time zone id (`tzutil /l`) | `W. Europe Standard Time` |
 | `account.name` | Local administrator account | `admin` |
 | `account.password` | Its password. Empty = you are prompted when building the stick | empty |
@@ -150,6 +155,9 @@ The format follows the Windows config where it can (`computerName`, `timeZone`,
 | `updates.level` | Updates the installer applies before the first boot: `all` or `security` (a plain string `"updates": "all"` also works) | `all` |
 | `updates.offlinePackagesPath` | Folder with `.deb` files to put on the stick and install (relative to the config file). Empty = none | empty |
 | `apps` | apt package names (`"git"`) or `{ "id": "code", "source": "snap", "classic": true, "channel": "stable" }` | `[]` |
+
+The example config installs Ubuntu in English (`en_US.UTF-8`) with a Swedish
+keyboard and time zone. Set `locale` to `sv_SE.UTF-8` for Swedish.
 
 Find apt names with `apt search <name>` and snaps with `snap find <name>`.
 

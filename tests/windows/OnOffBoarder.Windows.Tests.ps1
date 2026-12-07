@@ -35,7 +35,8 @@ BeforeAll {
 Describe 'Read-OnOffBoarderConfig' {
     It 'accepts the example config' {
         $cfg = Read-OnOffBoarderConfig -Path $examplePath
-        $cfg.locale.uiLanguage | Should -Be 'sv-SE'
+        $cfg.locale.uiLanguage | Should -Be 'en-US'
+        $cfg.locale.userLocale | Should -Be 'sv-SE'
         $cfg.apps.Count | Should -Be 4
         $cfg.apps[3].id | Should -Be 'Microsoft.VisualStudioCode'
         $cfg.apps.id | Should -Not -Contain 'Google.Chrome'

@@ -44,6 +44,9 @@ The format is the same as the Ubuntu config where it can be.
 | `updates.offlinePackagesPath` | Folder with `.rpm` files to put on the stick and install (relative to the config file). Empty = none | empty |
 | `apps` | dnf package names (`"git"`), groups (`"@development"`) or `{ "id": "org.videolan.VLC", "source": "flatpak" }` | `[]` |
 
+The example config installs in English (`en_US.UTF-8`) with a Swedish keyboard
+and time zone. Set `locale` to `sv_SE.UTF-8` for Swedish.
+
 Find package names with `dnf search <name>`, groups and environments with
 `dnf group list --hidden -v` and Flatpak ids on [flathub.org](https://flathub.org).
 On RHEL, Rocky and Alma some common packages (for example `htop`) are only in

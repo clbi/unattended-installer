@@ -283,7 +283,8 @@ function Test-OnOffBoarderSchema {
     )
     $errors = New-Object System.Collections.Generic.List[string]
     Test-SchemaNode -Value $InputObject -Schema $Schema -Path '' -Errors $errors
-    return , $errors.ToArray()
+    # Unrolled: callers wrap the result in @() to get an array, empty when valid.
+    return $errors.ToArray()
 }
 
 function Read-JsonFile {

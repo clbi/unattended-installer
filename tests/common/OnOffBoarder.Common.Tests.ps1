@@ -92,18 +92,18 @@ Describe 'Test-WingetPackageId' {
 }
 
 Describe 'Read-PasswordFile' {
-    It 'reads a DPAPI password file on Windows' -Skip:(-not (Test-IsWindowsHost)) {
+    It 'reads a DPAPI password file on Windows' -Skip:([System.Environment]::OSVersion.Platform -ne 'Win32NT') {
         $path = Join-Path $TestDrive 'admin.secret'
         ConvertTo-SecureString 'P@ss w0rd!' -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath $path
         $s = Read-PasswordFile -Path $path
         ([System.Net.NetworkCredential]::new('', $s)).Password | Should -Be 'P@ss w0rd!'
     }
 
-    It 'explains that it needs Windows elsewhere' -Skip:(Test-IsWindowsHost) {
+    It 'explains that it needs Windows elsewhere' -Skip:([System.Environment]::OSVersion.Platform -eq 'Win32NT') {
         { Read-PasswordFile -Path 'x.secret' } | Should -Throw '*needs Windows*'
     }
 
-    It 'explains what to do when the file cannot be decrypted' -Skip:(-not (Test-IsWindowsHost)) {
+    It 'explains what to do when the file cannot be decrypted' -Skip:([System.Environment]::OSVersion.Platform -ne 'Win32NT') {
         $path = Join-Path $TestDrive 'broken.secret'
         Set-Content -LiteralPath $path -Value 'not encrypted'
         { Read-PasswordFile -Path $path } | Should -Throw '*Could not decrypt*'

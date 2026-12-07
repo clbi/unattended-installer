@@ -467,7 +467,7 @@ function Update-RhelGrubConfig {
     )
 
     $text = $Content
-    if ($text -notmatch '(?m)^[ \t]*linux(efi)?[ \t]+\S*vmlinuz') {
+    if ($text -notmatch '(?m)^[ \t]*linux(efi)?[ \t]+\S*/images/pxeboot/vmlinuz') {
         throw 'Could not find a "linux /images/pxeboot/vmlinuz" line in grub.cfg. Is this a Fedora/RHEL DVD or netinstall ISO?'
     }
 
@@ -489,7 +489,7 @@ function Update-RhelGrubConfig {
     $text = ([regex]'hd:LABEL=[^\s:]+').Replace($text, "hd:LABEL=$Label")
 
     $ks = "inst.ks=hd:LABEL=${Label}:/ks.cfg"
-    $linux = [regex]'(?m)^([ \t]*linux(?:efi)?[ \t]+\S*vmlinuz)([^\r\n]*)'
+    $linux = [regex]'(?m)^([ \t]*linux(?:efi)?[ \t]+\S*/images/pxeboot/vmlinuz)([^\r\n]*)'
     $text = $linux.Replace($text, {
             param($m)
             $argsPart = $m.Groups[2].Value

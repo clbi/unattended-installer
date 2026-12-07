@@ -1,0 +1,210 @@
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
+
+BeforeAll {
+    $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    Import-Module (Join-Path $repoRoot 'windows/OnOffBoarder.Windows.psm1') -Force
+    $examplePath = Join-Path $repoRoot 'config/windows.example.json'
+
+    function Get-TestConfig {
+        param([hashtable]$Override = @{})
+        $base = @{
+            computerName = 'PC-01'
+            account      = @{ name = 'admin'; password = 'P@ss w0rd!'; autoLogon = $true }
+            locale       = @{ uiLanguage = 'sv-SE'; inputLocale = 'sv-SE'; systemLocale = 'sv-SE'; userLocale = 'sv-SE' }
+            apps         = @('Mozilla.Firefox', @{ id = '7zip.7zip'; source = 'winget' })
+        }
+        foreach ($k in $Override.Keys) { $base[$k] = $Override[$k] }
+        ConvertTo-OnOffBoarderConfig -InputObject ([pscustomobject]$base)
+    }
+
+    function Get-UnattendDoc {
+        param([hashtable]$Config)
+        $doc = [xml](New-UnattendXml -Config $Config)
+        $ns = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
+        $ns.AddNamespace('u', 'urn:schemas-microsoft-com:unattend')
+        return @{ Doc = $doc; Ns = $ns }
+    }
+
+    function Select-Unattend {
+        param($Parsed, [string]$XPath)
+        # Return an array even for 0 or 1 matches, so .Count and [0] always work.
+        , @($Parsed.Doc.SelectNodes($XPath, $Parsed.Ns))
+    }
+}
+
+Describe 'Read-OnOffBoarderConfig' {
+    It 'accepts the example config' {
+        $cfg = Read-OnOffBoarderConfig -Path $examplePath
+        $cfg.locale.uiLanguage | Should -Be 'sv-SE'
+        $cfg.apps.Count | Should -Be 4
+        $cfg.apps[3].id | Should -Be 'Microsoft.VisualStudioCode'
+    }
+
+    It 'fails clearly for a missing file' {
+        { Read-OnOffBoarderConfig -Path (Join-Path $TestDrive 'nope.json') } | Should -Throw '*not found*'
+    }
+
+    It 'fails clearly for broken JSON' {
+        $p = Join-Path $TestDrive 'bad.json'
+        Set-Content -Path $p -Value '{ "apps": [ }'
+        { Read-OnOffBoarderConfig -Path $p } | Should -Throw '*not valid JSON*'
+    }
+
+    It 'fills in defaults for an empty object' {
+        $p = Join-Path $TestDrive 'empty.json'
+        Set-Content -Path $p -Value '{}'
+        $cfg = Read-OnOffBoarderConfig -Path $p
+        $cfg.computerName | Should -Be '*'
+        $cfg.architecture | Should -Be 'amd64'
+        $cfg.disk.wipe | Should -BeFalse
+        @($cfg.apps).Count | Should -Be 0
+    }
+}
+
+Describe 'ConvertTo-OnOffBoarderConfig validation' {
+    It 'rejects <Case>' -TestCases @(
+        @{ Case = 'a too long computer name'; Override = @{ computerName = 'THISNAMEISWAYTOOLONG' }; Message = '*computerName*' }
+        @{ Case = 'an all-digit computer name'; Override = @{ computerName = '12345' }; Message = '*computerName*' }
+        @{ Case = 'an unknown architecture'; Override = @{ architecture = 'x86' }; Message = '*architecture*' }
+        @{ Case = 'a malformed product key'; Override = @{ productKey = 'abc' }; Message = '*productKey*' }
+        @{ Case = 'a bad locale'; Override = @{ locale = @{ uiLanguage = 'Swedish' } }; Message = '*locale.uiLanguage*' }
+        @{ Case = 'an account name with @'; Override = @{ account = @{ name = 'me@home' } }; Message = '*account.name*' }
+        @{ Case = 'a non-boolean wipe flag'; Override = @{ disk = @{ wipe = 'yes' } }; Message = '*disk.wipe*' }
+        @{ Case = 'a negative disk id'; Override = @{ disk = @{ id = -1 } }; Message = '*disk.id*' }
+        @{ Case = 'an app id with shell characters'; Override = @{ apps = @('Foo; rm -rf') }; Message = '*apps`[0`]*' }
+        @{ Case = 'an unknown app source'; Override = @{ apps = @(@{ id = 'Foo.Bar'; source = 'choco' }) }; Message = '*source*' }
+    ) {
+        { Get-TestConfig -Override $Override } | Should -Throw $Message
+    }
+
+    It 'reports every problem at once' {
+        $err = { Get-TestConfig -Override @{ architecture = 'x86'; computerName = '1' } } | Should -Throw -PassThru
+        $err.Exception.Message | Should -BeLike '*architecture*'
+        $err.Exception.Message | Should -BeLike '*computerName*'
+    }
+
+    It 'normalises string and object apps' {
+        $cfg = Get-TestConfig
+        $cfg.apps[0].id | Should -Be 'Mozilla.Firefox'
+        $cfg.apps[0].source | Should -Be 'winget'
+        $cfg.apps[1].id | Should -Be '7zip.7zip'
+    }
+}
+
+Describe 'ConvertTo-UnattendPassword' {
+    It 'matches the Windows SIM encoding' {
+        # base64(UTF-16LE("P@ss w0rd!" + "Password")), computed independently.
+        ConvertTo-UnattendPassword -Password 'P@ss w0rd!' | Should -Be 'UABAAHMAcwAgAHcAMAByAGQAIQBQAGEAcwBzAHcAbwByAGQA'
+    }
+
+    It 'accepts an empty password' {
+        ConvertTo-UnattendPassword -Password '' | Should -Be ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Password')))
+    }
+}
+
+Describe 'New-UnattendXml' {
+    It 'produces well-formed XML with the three passes' {
+        $p = Get-UnattendDoc (Get-TestConfig)
+        $passes = @((Select-Unattend $p '/u:unattend/u:settings') | ForEach-Object { $_.pass })
+        $passes | Should -Be @('windowsPE', 'specialize', 'oobeSystem')
+    }
+
+    It 'sets locale, time zone and computer name' {
+        $cfg = Get-TestConfig -Override @{ timeZone = 'GMT Standard Time' }
+        $p = Get-UnattendDoc $cfg
+        (Select-Unattend $p '//u:SetupUILanguage/u:UILanguage')[0].InnerText | Should -Be 'sv-SE'
+        (Select-Unattend $p '//u:settings[@pass="specialize"]//u:ComputerName')[0].InnerText | Should -Be 'PC-01'
+        (Select-Unattend $p '//u:settings[@pass="specialize"]//u:TimeZone')[0].InnerText | Should -Be 'GMT Standard Time'
+    }
+
+    It 'uses the configured architecture on every component' {
+        $p = Get-UnattendDoc (Get-TestConfig -Override @{ architecture = 'arm64' })
+        $arches = @((Select-Unattend $p '//u:component') | ForEach-Object { $_.processorArchitecture } | Sort-Object -Unique)
+        $arches | Should -Be @('arm64')
+    }
+
+    It 'creates the local admin account with an encoded password' {
+        $p = Get-UnattendDoc (Get-TestConfig)
+        (Select-Unattend $p '//u:LocalAccount/u:Name')[0].InnerText | Should -Be 'admin'
+        (Select-Unattend $p '//u:LocalAccount/u:Group')[0].InnerText | Should -Be 'Administrators'
+        (Select-Unattend $p '//u:LocalAccount/u:Password/u:PlainText')[0].InnerText | Should -Be 'false'
+        (Select-Unattend $p '//u:LocalAccount/u:Password/u:Value')[0].InnerText | Should -Be 'UABAAHMAcwAgAHcAMAByAGQAIQBQAGEAcwBzAHcAbwByAGQA'
+        (Select-Unattend $p '//u:AutoLogon/u:Password/u:Value')[0].InnerText | Should -Be 'UABAAHMAcwAgAHcAMAByAGQAIQBQAGEAcwBzAHcAbwByAGQA'
+        (New-UnattendXml -Config (Get-TestConfig)) | Should -Not -BeLike '*P@ss w0rd!*'
+    }
+
+    It 'lets -Password override the config password' {
+        $secure = ConvertTo-SecureString 'Other1!' -AsPlainText -Force
+        $doc = [xml](New-UnattendXml -Config (Get-TestConfig) -Password $secure)
+        $ns = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
+        $ns.AddNamespace('u', 'urn:schemas-microsoft-com:unattend')
+        $doc.SelectSingleNode('//u:LocalAccount/u:Password/u:Value', $ns).InnerText |
+            Should -Be (ConvertTo-UnattendPassword -Password 'Other1!')
+    }
+
+    It 'escapes XML special characters' {
+        $cfg = Get-TestConfig -Override @{ edition = 'Windows 11 Pro <N> & "Test"' }
+        $p = Get-UnattendDoc $cfg
+        (Select-Unattend $p '//u:InstallFrom/u:MetaData/u:Value')[0].InnerText | Should -Be 'Windows 11 Pro <N> & "Test"'
+    }
+
+    It 'only wipes a disk when disk.wipe is true' {
+        $safe = Get-UnattendDoc (Get-TestConfig)
+        (Select-Unattend $safe '//u:DiskConfiguration').Count | Should -Be 0
+        (Select-Unattend $safe '//u:InstallTo').Count | Should -Be 0
+
+        $wipe = Get-UnattendDoc (Get-TestConfig -Override @{ disk = @{ wipe = $true; id = 1 } })
+        (Select-Unattend $wipe '//u:DiskConfiguration/u:Disk/u:DiskID')[0].InnerText | Should -Be '1'
+        (Select-Unattend $wipe '//u:DiskConfiguration/u:Disk/u:WillWipeDisk')[0].InnerText | Should -Be 'true'
+        (Select-Unattend $wipe '//u:InstallTo/u:DiskID')[0].InnerText | Should -Be '1'
+        (Select-Unattend $wipe '//u:InstallTo/u:PartitionID')[0].InnerText | Should -Be '3'
+    }
+
+    It 'adds hardware check bypass only when asked' {
+        (Select-Unattend (Get-UnattendDoc (Get-TestConfig)) '//u:RunSynchronousCommand').Count | Should -Be 0
+        $p = Get-UnattendDoc (Get-TestConfig -Override @{ bypassHardwareChecks = $true })
+        $cmds = @((Select-Unattend $p '//u:RunSynchronousCommand/u:Path') | ForEach-Object { $_.InnerText })
+        $cmds.Count | Should -Be 3
+        $cmds[0] | Should -BeLike '*LabConfig*BypassTPMCheck*'
+        @((Select-Unattend $p '//u:RunSynchronousCommand/u:Order') | ForEach-Object { $_.InnerText }) | Should -Be @('1', '2', '3')
+    }
+
+    It 'runs the app installer at first logon when apps are listed' {
+        $p = Get-UnattendDoc (Get-TestConfig)
+        (Select-Unattend $p '//u:FirstLogonCommands/u:SynchronousCommand/u:CommandLine')[0].InnerText |
+            Should -BeLike '*C:\OnOffBoarder\Install-Apps.ps1*'
+        (Select-Unattend $p '//u:AutoLogon/u:LogonCount')[0].InnerText | Should -Be '1'
+    }
+
+    It 'skips first logon commands when there are no apps' {
+        $p = Get-UnattendDoc (Get-TestConfig -Override @{ apps = @() })
+        (Select-Unattend $p '//u:FirstLogonCommands').Count | Should -Be 0
+    }
+
+    It 'skips auto logon when disabled' {
+        $p = Get-UnattendDoc (Get-TestConfig -Override @{ account = @{ name = 'admin'; autoLogon = $false } })
+        (Select-Unattend $p '//u:AutoLogon').Count | Should -Be 0
+    }
+}
+
+Describe 'Write-OnOffBoarderPayload' {
+    It 'writes autounattend.xml and the $OEM$ payload' {
+        $dest = Join-Path $TestDrive 'usb'
+        $oem = Write-OnOffBoarderPayload -Config (Get-TestConfig) -Destination $dest
+
+        Join-Path $dest 'autounattend.xml' | Should -Exist
+        $oem | Should -BeLike '*sources*$OEM$*$1*OnOffBoarder'
+        Join-Path $oem 'Install-Apps.ps1' | Should -Exist
+
+        $apps = Get-Content (Join-Path $oem 'apps.json') -Raw | ConvertFrom-Json
+        @($apps).Count | Should -Be 2
+        $apps[0].id | Should -Be 'Mozilla.Firefox'
+    }
+
+    It 'writes UTF-8 without a byte order mark' {
+        $dest = Join-Path $TestDrive 'nobom'
+        Write-OnOffBoarderPayload -Config (Get-TestConfig) -Destination $dest | Out-Null
+        $bytes = [IO.File]::ReadAllBytes((Join-Path $dest 'autounattend.xml'))
+        $bytes[0] | Should -Be ([byte][char]'<')
+    }
+}

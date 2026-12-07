@@ -1,0 +1,29 @@
+{
+  "computerName": "*",
+  "architecture": "amd64",
+  "edition": "Windows 11 Pro",
+  "productKey": "",
+  "locale": {
+    "uiLanguage": "sv-SE",
+    "inputLocale": "sv-SE",
+    "systemLocale": "sv-SE",
+    "userLocale": "sv-SE"
+  },
+  "timeZone": "W. Europe Standard Time",
+  "account": {
+    "name": "admin",
+    "password": "",
+    "autoLogon": true
+  },
+  "disk": {
+    "wipe": false,
+    "id": 0
+  },
+  "bypassHardwareChecks": false,
+  "apps": [
+    "Mozilla.Firefox",
+    "7zip.7zip",
+    "Notepad++.Notepad++",
+    { "id": "Microsoft.VisualStudioCode", "source": "winget" }
+  ]
+}

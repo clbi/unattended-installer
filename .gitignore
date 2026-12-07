@@ -1,0 +1,4 @@
+# Local configs may hold passwords
+config/*.json
+!config/*.example.json
+out/

@@ -1,0 +1,44 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pester:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            shell: powershell   # Windows PowerShell 5.1, what most PCs have
+          - os: windows-latest
+            shell: pwsh
+          - os: ubuntu-latest
+            shell: pwsh
+    runs-on: ${{ matrix.os }}
+    name: Pester (${{ matrix.os }}, ${{ matrix.shell }})
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Pester 5
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+      - name: Run tests
+        run: |
+          Import-Module Pester -MinimumVersion 5.5.0
+          $cfg = New-PesterConfiguration
+          $cfg.Run.Path = 'tests'
+          $cfg.Run.Exit = $true
+          $cfg.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $cfg
+      - name: Folder mode smoke test
+        run: |
+          $pw = ConvertTo-SecureString 'Test123!' -AsPlainText -Force
+          ./windows/New-WindowsUsb.ps1 -ConfigPath config/windows.example.json -OutputPath out -Password $pw
+          [xml](Get-Content out/autounattend.xml -Raw) | Out-Null
+          if (-not (Test-Path 'out/sources/$OEM$/$1/OnOffBoarder/Install-Apps.ps1')) { throw 'payload missing' }

@@ -115,7 +115,7 @@ function ConvertTo-UbuntuConfig {
         $errors.Add("computerName '$($cfg.computerName)' must be 1-63 letters, digits or hyphens, not starting or ending with a hyphen.")
     }
 
-    if ($cfg.locale -notmatch '^[a-z]{2,3}(_[A-Z]{2})?(\.[A-Za-z0-9-]+)?(@[a-z]+)?$') {
+    if ($cfg.locale -cnotmatch '^[a-z]{2,3}(_[A-Z]{2})?(\.[A-Za-z0-9-]+)?(@[a-z]+)?$') {
         $errors.Add("locale '$($cfg.locale)' is not a Linux locale name such as sv_SE.UTF-8.")
     }
 
@@ -123,14 +123,14 @@ function ConvertTo-UbuntuConfig {
         $errors.Add("timeZone '$($cfg.timeZone)' must be an IANA time zone such as Europe/Stockholm (not a Windows name).")
     }
 
-    if ($cfg.keyboard.layout -notmatch '^[a-z0-9_]+(,[a-z0-9_]+)*$') {
+    if ($cfg.keyboard.layout -cnotmatch '^[a-z0-9_]+(,[a-z0-9_]+)*$') {
         $errors.Add("keyboard.layout '$($cfg.keyboard.layout)' must be an X keyboard layout such as se or us.")
     }
-    if ($cfg.keyboard.variant -notmatch '^[a-z0-9_,-]*$') {
+    if ($cfg.keyboard.variant -cnotmatch '^[a-z0-9_,-]*$') {
         $errors.Add("keyboard.variant '$($cfg.keyboard.variant)' must be empty or an X keyboard variant such as nodeadkeys.")
     }
 
-    if ($cfg.source -and $cfg.source -notmatch '^[a-z0-9][a-z0-9.-]*$') {
+    if ($cfg.source -and $cfg.source -cnotmatch '^[a-z0-9][a-z0-9.-]*$') {
         $errors.Add("source '$($cfg.source)' must be empty or an install source id such as ubuntu-desktop.")
     }
 
@@ -199,7 +199,7 @@ function ConvertTo-UbuntuConfig {
         }
 
         if ($source -eq 'apt') {
-            if ($id -notmatch '^[a-z0-9][a-z0-9+.-]+$') {
+            if ($id -cnotmatch '^[a-z0-9][a-z0-9+.-]+$') {
                 $errors.Add("apps[$i] has an invalid apt package name '$id'.")
             }
             elseif ($channel -or $classic -ne $false) {
@@ -210,10 +210,10 @@ function ConvertTo-UbuntuConfig {
             }
         }
         elseif ($source -eq 'snap') {
-            if ($id -notmatch '^[a-z0-9][a-z0-9-]*$') {
+            if ($id -cnotmatch '^[a-z0-9][a-z0-9-]*$') {
                 $errors.Add("apps[$i] has an invalid snap name '$id'.")
             }
-            elseif ($channel -and $channel -notmatch '^[a-z0-9][a-z0-9./-]*$') {
+            elseif ($channel -and $channel -cnotmatch '^[a-z0-9][a-z0-9./-]*$') {
                 $errors.Add("apps[$i] '$id' has an invalid channel '$channel'.")
             }
             elseif ($classic -isnot [bool]) {

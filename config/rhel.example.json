@@ -1,0 +1,38 @@
+{
+  "computerName": "rhel-pc",
+  "locale": "sv_SE.UTF-8",
+  "keyboard": {
+    "layout": "se",
+    "variant": ""
+  },
+  "timeZone": "Europe/Stockholm",
+  "account": {
+    "name": "admin",
+    "fullName": "Administratör",
+    "password": "",
+    "passwordHash": ""
+  },
+  "ssh": {
+    "installServer": false,
+    "allowPassword": false,
+    "authorizedKeys": []
+  },
+  "disk": {
+    "wipe": false,
+    "layout": "lvm"
+  },
+  "environment": "",
+  "repoUrl": "",
+  "updates": {
+    "level": "all",
+    "automatic": true,
+    "offlinePackagesPath": ""
+  },
+  "apps": [
+    "git",
+    "curl",
+    "vim-enhanced",
+    "tmux",
+    { "id": "org.videolan.VLC", "source": "flatpak" }
+  ]
+}

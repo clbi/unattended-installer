@@ -1,8 +1,8 @@
 # OnOffBoarder
 
 Scripts for making USB sticks that install an operating system unattended,
-together with the apps you choose. Supports Windows 10/11 and Ubuntu (20.04 or
-newer, server or desktop).
+together with the apps you choose. Supports Windows 10/11, Ubuntu (20.04 or
+newer, server or desktop) and Fedora, RHEL, Rocky Linux and AlmaLinux (Kickstart).
 
 ## Windows
 
@@ -216,6 +216,12 @@ onoffboarder/debs/     .deb files, only with updates.offlinePackagesPath
 
 The installer logs to `/var/log/installer/` on the new system.
 
+## Fedora, RHEL, Rocky Linux and AlmaLinux
+
+`rhel/New-RhelUsb.ps1` does the same for the Red Hat family with a Kickstart
+file (`config/rhel.example.json`). The stick boots on UEFI and, with syslinux,
+on BIOS PCs. See [rhel/README.md](rhel/README.md).
+
 ## Tests
 
 ```powershell
@@ -227,3 +233,5 @@ Invoke-Pester ./tests
 CI runs the tests on Windows PowerShell 5.1, PowerShell 7 on Windows, and
 PowerShell 7 on Linux. It also checks the generated `autoinstall.yaml` against
 the installer's own JSON schema (`autoinstall-schema.json` from Subiquity).
+The `ks.cfg` files are checked with `ksvalidator` from pykickstart for RHEL 8,
+9 and 10 and Fedora 41 and 42.

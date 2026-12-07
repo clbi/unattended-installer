@@ -25,6 +25,12 @@ BeforeAll {
         return @{ Doc = $doc; Ns = $ns }
     }
 
+    function Get-FirstLogonLines {
+        param([hashtable]$Config)
+        $p = Get-UnattendDoc $Config
+        , @((Select-Unattend $p '//u:FirstLogonCommands/u:SynchronousCommand/u:CommandLine') | ForEach-Object { $_.InnerText })
+    }
+
     function Select-Unattend {
         param($Parsed, [string]$XPath)
         # Return an array even for 0 or 1 matches, so .Count and [0] always work.
@@ -82,6 +88,23 @@ Describe 'Read-OnOffBoarderConfig' {
         $cfg.updates.offlinePackagesPath | Should -Be (Resolve-Path (Join-Path $dir 'patches')).Path
     }
 
+    It 'resolves a relative passwordFile against the config folder' {
+        $dir = Join-Path $TestDrive 'pwdir'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        Set-Content -Path (Join-Path $dir 'admin.secret') -Value 'encrypted'
+        $p = Join-Path $dir 'windows.json'
+        Set-Content -Path $p -Value '{ "account": { "passwordFile": "admin.secret" } }'
+        $cfg = Read-OnOffBoarderConfig -Path $p
+        $cfg.account.passwordFile | Should -Be (Resolve-Path (Join-Path $dir 'admin.secret')).Path
+        $cfg.account.forcePasswordChange | Should -BeFalse
+    }
+
+    It 'fails clearly when the passwordFile is missing' {
+        $p = Join-Path $TestDrive 'nopw.json'
+        Set-Content -Path $p -Value '{ "account": { "passwordFile": "nope.secret" } }'
+        { Read-OnOffBoarderConfig -Path $p } | Should -Throw '*passwordFile not found*'
+    }
+
     It 'fails clearly when the offline packages folder is missing' {
         $p = Join-Path $TestDrive 'nofolder.json'
         Set-Content -Path $p -Value '{ "updates": { "offlinePackagesPath": "does-not-exist" } }'
@@ -99,6 +122,8 @@ Describe 'ConvertTo-OnOffBoarderConfig validation' {
         @{ Case = 'an account name with @'; Override = @{ account = @{ name = 'me@home' } }; Message = '*account.name*' }
         @{ Case = 'a non-boolean wipe flag'; Override = @{ disk = @{ wipe = 'yes' } }; Message = '*disk.wipe*' }
         @{ Case = 'a negative disk id'; Override = @{ disk = @{ id = -1 } }; Message = '*disk.id*' }
+        @{ Case = 'both password and passwordFile'; Override = @{ account = @{ name = 'admin'; password = 'x'; passwordFile = 'a.secret' } }; Message = '*passwordFile*not both*' }
+        @{ Case = 'a non-boolean forcePasswordChange'; Override = @{ account = @{ name = 'admin'; forcePasswordChange = 'yes' } }; Message = '*account.forcePasswordChange*' }
         @{ Case = 'an app id with shell characters'; Override = @{ apps = @('Foo; rm -rf') }; Message = '*apps`[0`]*' }
         @{ Case = 'an unknown app source'; Override = @{ apps = @(@{ id = 'Foo.Bar'; source = 'choco' }) }; Message = '*source*' }
         @{ Case = 'a non-boolean windowsUpdate'; Override = @{ updates = @{ windowsUpdate = 'yes' } }; Message = '*updates.windowsUpdate*' }
@@ -228,37 +253,56 @@ Describe 'New-UnattendXml' {
 
     It 'runs the app installer at first logon when apps are listed' {
         $p = Get-UnattendDoc (Get-TestConfig)
-        (Select-Unattend $p '//u:FirstLogonCommands/u:SynchronousCommand/u:CommandLine')[0].InnerText |
-            Should -BeLike '*C:\OnOffBoarder\Install-Apps.ps1*'
+        (Get-FirstLogonLines (Get-TestConfig)) | Should -Contain 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\OnOffBoarder\Install-Apps.ps1'
         (Select-Unattend $p '//u:AutoLogon/u:LogonCount')[0].InnerText | Should -Be '1'
     }
 
-    It 'runs apps first, then updates' {
+    It 'clears the auto logon password, then runs apps, updates and the receipt, in order' {
         $p = Get-UnattendDoc (Get-TestConfig)
-        $lines = @((Select-Unattend $p '//u:FirstLogonCommands/u:SynchronousCommand/u:CommandLine') | ForEach-Object { $_.InnerText })
-        $lines.Count | Should -Be 2
-        $lines[0] | Should -BeLike '*Install-Apps.ps1*'
-        $lines[1] | Should -BeLike '*C:\OnOffBoarder\Install-Updates.ps1*'
-        @((Select-Unattend $p '//u:FirstLogonCommands/u:SynchronousCommand/u:Order') | ForEach-Object { $_.InnerText }) | Should -Be @('1', '2')
+        $lines = Get-FirstLogonLines (Get-TestConfig)
+        $lines.Count | Should -Be 4
+        $lines[0] | Should -BeLike 'reg.exe delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultPassword /f'
+        $lines[1] | Should -BeLike '*Install-Apps.ps1*'
+        $lines[2] | Should -BeLike '*C:\OnOffBoarder\Install-Updates.ps1*'
+        $lines[3] | Should -BeLike '*C:\OnOffBoarder\Write-InstallReceipt.ps1*'
+        @((Select-Unattend $p '//u:FirstLogonCommands/u:SynchronousCommand/u:Order') | ForEach-Object { $_.InnerText }) | Should -Be @('1', '2', '3', '4')
     }
 
-    It 'runs only updates when there are no apps' {
-        $p = Get-UnattendDoc (Get-TestConfig -Override @{ apps = @() })
-        $lines = @((Select-Unattend $p '//u:FirstLogonCommands/u:SynchronousCommand/u:CommandLine') | ForEach-Object { $_.InnerText })
-        $lines.Count | Should -Be 1
-        $lines[0] | Should -BeLike '*Install-Updates.ps1*'
+    It 'runs only updates and the receipt when there are no apps' {
+        $lines = Get-FirstLogonLines (Get-TestConfig -Override @{ apps = @() })
+        @($lines | Where-Object { $_ -like '*Install-Apps.ps1*' }).Count | Should -Be 0
+        @($lines | Where-Object { $_ -like '*Install-Updates.ps1*' }).Count | Should -Be 1
+        $lines[-1] | Should -BeLike '*Write-InstallReceipt.ps1*'
     }
 
-    It 'skips first logon commands when there are no apps and updates are off' {
-        $p = Get-UnattendDoc (Get-TestConfig -Override @{ apps = @(); updates = @{ windowsUpdate = $false } })
-        (Select-Unattend $p '//u:FirstLogonCommands').Count | Should -Be 0
+    It 'still writes the receipt when there are no apps and updates are off' {
+        $lines = Get-FirstLogonLines (Get-TestConfig -Override @{ apps = @(); updates = @{ windowsUpdate = $false } })
+        @($lines | Where-Object { $_ -like '*Install-Updates.ps1*' }).Count | Should -Be 0
+        $lines[-1] | Should -BeLike '*Write-InstallReceipt.ps1*'
     }
 
     It 'still runs the updater for offline packages when Windows Update is off' {
         $cfg = Get-TestConfig -Override @{ apps = @(); updates = @{ windowsUpdate = $false } }
         $cfg.updates.offlinePackagesPath = $TestDrive
-        $p = Get-UnattendDoc $cfg
-        (Select-Unattend $p '//u:FirstLogonCommands/u:SynchronousCommand/u:CommandLine')[0].InnerText | Should -BeLike '*Install-Updates.ps1*'
+        @((Get-FirstLogonLines $cfg) | Where-Object { $_ -like '*Install-Updates.ps1*' }).Count | Should -Be 1
+    }
+
+    It 'leaves the registry alone without auto logon' {
+        $lines = Get-FirstLogonLines (Get-TestConfig -Override @{ account = @{ name = 'admin'; autoLogon = $false } })
+        @($lines | Where-Object { $_ -like 'reg.exe*' }).Count | Should -Be 0
+    }
+
+    It 'asks for a new password at the next sign-in with forcePasswordChange, as the last step' {
+        (Get-FirstLogonLines (Get-TestConfig)) | Should -Not -Contain 'net.exe user "admin" /logonpasswordchg:yes'
+        $cfg = Get-TestConfig -Override @{ account = @{ name = 'admin'; password = 'x'; forcePasswordChange = $true } }
+        (Get-FirstLogonLines $cfg)[-1] | Should -Be 'net.exe user "admin" /logonpasswordchg:yes'
+    }
+
+    It 'names the OnOffBoarder version in a comment when given build info' {
+        $build = [ordered]@{ version = '9.8.7'; commit = 'abc1234'; builtAt = '2026-12-07T19:00:00Z'; config = 'windows.json' }
+        $xml = New-UnattendXml -Config (Get-TestConfig) -BuildInfo $build
+        $xml | Should -BeLike '*<!-- Generated by OnOffBoarder 9.8.7 (abc1234), built 2026-12-07T19:00:00Z from windows.json.*'
+        { [xml]$xml } | Should -Not -Throw
     }
 
     It 'skips auto logon when disabled' {
@@ -311,6 +355,18 @@ Describe 'Write-OnOffBoarderPayload' {
         $apps = Get-AppsManifestJson -Config (Read-OnOffBoarderConfig -Path $examplePath) | ConvertFrom-Json
         @($apps).Count | Should -Be 4
         $apps.id | Should -Not -Contain 'Google.Chrome'
+    }
+
+    It 'writes the receipt script, build.json and the stick marker' {
+        $dest = Join-Path $TestDrive 'usb-receipt'
+        $build = [ordered]@{ version = '9.8.7'; commit = ''; builtAt = '2026-12-07T19:00:00Z'; config = 'windows.json' }
+        $oem = Write-OnOffBoarderPayload -Config (Get-TestConfig) -Destination $dest -BuildInfo $build
+        Join-Path $oem 'Write-InstallReceipt.ps1' | Should -Exist
+        $marker = Get-Content (Join-Path $dest 'onoffboarder-stick.json') -Raw | ConvertFrom-Json
+        $marker.tool | Should -Be 'OnOffBoarder'
+        $marker.version | Should -Be '9.8.7'
+        $marker.receiptsFolder | Should -Be 'receipts'
+        (Get-Content (Join-Path $oem 'build.json') -Raw | ConvertFrom-Json).version | Should -Be '9.8.7'
     }
 
     It 'writes UTF-8 without a byte order mark' {

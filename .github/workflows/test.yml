@@ -37,6 +37,12 @@ jobs:
           $cfg.Run.Exit = $true
           $cfg.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $cfg
+      - name: Validate the example configs (offline)
+        run: |
+          ./windows/New-WindowsUsb.ps1 -Validate -SkipOnlineChecks -ConfigPath config/windows.example.json
+          if ($LASTEXITCODE -ne 0) { throw 'windows.example.json is not valid' }
+          ./ubuntu/New-UbuntuUsb.ps1 -Validate -SkipOnlineChecks -ConfigPath config/ubuntu.example.json
+          if ($LASTEXITCODE -ne 0) { throw 'ubuntu.example.json is not valid' }
       - name: Folder mode smoke test (Windows)
         run: |
           $pw = ConvertTo-SecureString 'Test123!' -AsPlainText -Force
@@ -44,6 +50,8 @@ jobs:
           [xml](Get-Content out/autounattend.xml -Raw) | Out-Null
           if (-not (Test-Path 'out/sources/$OEM$/$1/OnOffBoarder/Install-Apps.ps1')) { throw 'payload missing' }
           if (-not (Test-Path 'out/sources/$OEM$/$1/OnOffBoarder/Install-Updates.ps1')) { throw 'updater missing' }
+          if (-not (Test-Path 'out/sources/$OEM$/$1/OnOffBoarder/Write-InstallReceipt.ps1')) { throw 'receipt script missing' }
+          if (-not (Test-Path 'out/onoffboarder-stick.json')) { throw 'stick marker missing' }
       - name: Folder mode smoke test (Ubuntu)
         run: |
           $pw = ConvertTo-SecureString 'Test123!' -AsPlainText -Force
@@ -73,6 +81,32 @@ jobs:
           .venv/bin/pip install --quiet pyyaml jsonschema
           curl -fsSL -o autoinstall-schema.json https://raw.githubusercontent.com/canonical/subiquity/main/autoinstall-schema.json
           .venv/bin/python tests/ubuntu/validate_autoinstall.py autoinstall-schema.json out-ubuntu/autoinstall.yaml
+
+  config-schemas:
+    # Checks that the schemas are valid JSON Schema and that the example configs match them,
+    # with a full JSON Schema implementation (the scripts use a small built-in checker).
+    runs-on: ubuntu-latest
+    name: Config schemas
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate schemas and example configs
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet jsonschema
+          .venv/bin/python tests/common/validate_schemas.py
+
+  receipt-script:
+    runs-on: ubuntu-latest
+    name: Ubuntu receipt script
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck ubuntu/payload/onoffboarder-receipt.sh
+      - name: Write a receipt on the runner
+        run: |
+          sudo sh ubuntu/payload/onoffboarder-receipt.sh write "git curl no-such-package" "code"
+          grep -q 'Packages (3, 1 missing)' /var/log/onoffboarder/receipt.txt
+          grep -q 'no-such-package *MISSING' /var/log/onoffboarder/receipt.txt
 
   kickstart:
     # Checks the generated ks.cfg files with pykickstart's ksvalidator for each supported release.

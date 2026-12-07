@@ -1,8 +1,8 @@
 # OnOffBoarder
 
 Scripts for making USB sticks that install an operating system unattended,
-together with the apps you choose. Supports Windows 10/11 and Ubuntu (20.04 or
-newer, server or desktop).
+together with the apps you choose. Supports Windows 10/11, Ubuntu (20.04 or
+newer, server or desktop) and Fedora, RHEL, Rocky Linux and AlmaLinux (Kickstart).
 
 The current version is in [`VERSION`](VERSION); see [`CHANGELOG.md`](CHANGELOG.md)
 for what changed. Download a release from the
@@ -10,7 +10,8 @@ for what changed. Download a release from the
 the repository.
 
 **Contents:** [Admin guide: from ISO to a finished PC](#admin-guide-from-iso-to-a-finished-pc) ·
-[Windows](#windows) · [Ubuntu](#ubuntu) · [Passwords](#passwords) ·
+[Windows](#windows) · [Ubuntu](#ubuntu) ·
+[Fedora, RHEL, Rocky, Alma](#fedora-rhel-rocky-linux-and-almalinux) · [Passwords](#passwords) ·
 [Checking a config](#checking-a-config--validate) · [Receipts and logs](#install-receipts-and-logs) ·
 [Troubleshooting](#troubleshooting) · [Testing in a VM](#testing-in-a-vm) ·
 [Versions and releases](#versions-and-releases) · [Tests](#tests)
@@ -87,6 +88,11 @@ notepad config\windows.json
 | `edition` | Image name in the ISO, e.g. `Windows 11 Pro`. Empty = Setup asks | empty |
 | `productKey` | Product key. Empty = use the PC's firmware key or ask | empty |
 | `locale.*` | `uiLanguage`, `inputLocale`, `systemLocale`, `userLocale`, e.g. `sv-SE` | `en-US` |
+
+The example config installs Windows in English (`uiLanguage` `en-US`) with a
+Swedish keyboard, Swedish formats and Swedish time zone. `uiLanguage` must be a
+language that is on the ISO, so use an English (or multi-language) ISO, or set
+it to `sv-SE` with a Swedish ISO.
 | `timeZone` | Windows time zone id (`tzutil /l`) | `W. Europe Standard Time` |
 | `account.name` | Local administrator account | `admin` |
 | `account.password` | Its password **in plain text**. Empty = you are prompted when building the stick (recommended) | empty |
@@ -219,6 +225,9 @@ The format follows the Windows config where it can (`computerName`, `timeZone`,
 | `updates.offlinePackagesPath` | Folder with `.deb` files to put on the stick and install (relative to the config file). Empty = none | empty |
 | `apps` | apt package names (`"git"`) or `{ "id": "code", "source": "snap", "classic": true, "channel": "stable" }` | `[]` |
 
+The example config installs Ubuntu in English (`en_US.UTF-8`) with a Swedish
+keyboard and time zone. Set `locale` to `sv_SE.UTF-8` for Swedish.
+
 Find apt names with `apt search <name>` and snaps with `snap find <name>`.
 
 **Updates.** With `updates.level` `all` (the default) the installer downloads
@@ -285,6 +294,12 @@ onoffboarder/debs/        .deb files, only with updates.offlinePackagesPath
 ```
 
 The installer logs to `/var/log/installer/` on the new system.
+
+## Fedora, RHEL, Rocky Linux and AlmaLinux
+
+`rhel/New-RhelUsb.ps1` does the same for the Red Hat family with a Kickstart
+file (`config/rhel.example.json`). The stick boots on UEFI and, with syslinux,
+on BIOS PCs. See [rhel/README.md](rhel/README.md).
 
 ## Passwords
 
@@ -465,3 +480,5 @@ checks the generated `autoinstall.yaml` against the installer's own JSON schema
 (`autoinstall-schema.json` from Subiquity), checks `schemas/` and the example
 configs with a full JSON Schema validator, and runs the Ubuntu receipt script
 through shellcheck and on a real Ubuntu runner.
+The `ks.cfg` files are checked with `ksvalidator` from pykickstart for RHEL 8,
+9 and 10 and Fedora 41 and 42.

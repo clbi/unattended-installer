@@ -43,6 +43,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'windows.example.json is not valid' }
           ./ubuntu/New-UbuntuUsb.ps1 -Validate -SkipOnlineChecks -ConfigPath config/ubuntu.example.json
           if ($LASTEXITCODE -ne 0) { throw 'ubuntu.example.json is not valid' }
+          ./rhel/New-RhelUsb.ps1 -Validate -SkipOnlineChecks -ConfigPath config/rhel.example.json
+          if ($LASTEXITCODE -ne 0) { throw 'rhel.example.json is not valid' }
       - name: Folder mode smoke test (Windows)
         run: |
           $pw = ConvertTo-SecureString 'Test123!' -AsPlainText -Force
@@ -57,6 +59,12 @@ jobs:
           $pw = ConvertTo-SecureString 'Test123!' -AsPlainText -Force
           ./ubuntu/New-UbuntuUsb.ps1 -ConfigPath config/ubuntu.example.json -OutputPath out-ubuntu -Password $pw
           if (-not (Test-Path 'out-ubuntu/autoinstall.yaml')) { throw 'autoinstall.yaml missing' }
+      - name: Folder mode smoke test (RHEL family)
+        run: |
+          $pw = ConvertTo-SecureString 'Test123!' -AsPlainText -Force
+          ./rhel/New-RhelUsb.ps1 -ConfigPath config/rhel.example.json -OutputPath out-rhel -Password $pw
+          if (-not (Test-Path 'out-rhel/ks.cfg')) { throw 'ks.cfg missing' }
+          if (-not (Test-Path 'out-rhel/syslinux/syslinux.cfg')) { throw 'syslinux.cfg missing' }
 
   autoinstall-schema:
     # Checks the generated autoinstall.yaml against the installer's own JSON schema.
@@ -101,3 +109,39 @@ jobs:
           sudo sh ubuntu/payload/onoffboarder-receipt.sh write "git curl no-such-package" "code"
           grep -q 'Packages (3, 1 missing)' /var/log/onoffboarder/receipt.txt
           grep -q 'no-such-package *MISSING' /var/log/onoffboarder/receipt.txt
+
+  kickstart:
+    # Checks the generated ks.cfg files with pykickstart's ksvalidator for each supported release.
+    runs-on: ubuntu-latest
+    name: Kickstart (ksvalidator)
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate ks.cfg from the example and a config that uses every option
+        shell: pwsh
+        run: |
+          $pw = ConvertTo-SecureString 'Test123!' -AsPlainText -Force
+          ./rhel/New-RhelUsb.ps1 -ConfigPath config/rhel.example.json -OutputPath ks/example -Password $pw
+          New-Item -ItemType Directory -Path ks/rpms -Force | Out-Null
+          Set-Content -Path ks/rpms/dummy.rpm -Value 'x'
+          @{
+            computerName = 'rocky-01'
+            keyboard     = @{ layout = 'se'; variant = 'nodeadkeys' }
+            account      = @{ name = 'admin'; fullName = "Claes O'Brien"; passwordHash = '$6$saltstring$abc' }
+            ssh          = @{ installServer = $true; allowPassword = $false; authorizedKeys = @('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGk claes@laptop') }
+            disk         = @{ wipe = $true; layout = 'lvm' }
+            environment  = 'server-product-environment'
+            repoUrl      = 'https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os/'
+            updates      = @{ level = 'security'; automatic = $true; offlinePackagesPath = 'rpms' }
+            apps         = @('git', '@development', @{ id = 'org.videolan.VLC'; source = 'flatpak' })
+          } | ConvertTo-Json -Depth 5 | Set-Content ks/full.json
+          ./rhel/New-RhelUsb.ps1 -ConfigPath ks/full.json -OutputPath ks/full
+      - name: Validate with ksvalidator
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet pykickstart
+          for v in RHEL8 RHEL9 RHEL10 F41 F42; do
+            for f in ks/example/ks.cfg ks/full/ks.cfg; do
+              echo "== $v $f"
+              .venv/bin/ksvalidator -e -v "$v" "$f"
+            done
+          done

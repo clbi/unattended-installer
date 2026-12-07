@@ -54,7 +54,7 @@ function Get-OnOffBoarderBuildInfo {
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('windows', 'ubuntu')][string]$Os,
+        [Parameter(Mandatory)][ValidateSet('windows', 'ubuntu', 'rhel')][string]$Os,
         [string]$ConfigPath = '',
         [string]$Version = (Get-OnOffBoarderVersion),
         [string]$Commit = (Get-OnOffBoarderCommit),
@@ -295,7 +295,7 @@ function Read-JsonFile {
 }
 
 function Get-OnOffBoarderSchemaPath {
-    param([Parameter(Mandatory)][ValidateSet('windows', 'ubuntu')][string]$Os)
+    param([Parameter(Mandatory)][ValidateSet('windows', 'ubuntu', 'rhel')][string]$Os)
     return (Join-Path (Join-Path $script:RepoRoot 'schemas') "$Os.schema.json")
 }
 
@@ -363,6 +363,19 @@ function Test-SnapName {
     [OutputType([string])]
     param([Parameter(Mandatory)][string]$Name)
     $code = Invoke-HttpStatus -Uri "https://api.snapcraft.io/v2/snaps/info/$([uri]::EscapeDataString($Name))" -Method Get -Headers @{ 'Snap-Device-Series' = '16' }
+    switch ($code) {
+        200 { return 'found' }
+        404 { return 'not-found' }
+        default { return 'unknown' }
+    }
+}
+
+function Test-FlatpakAppId {
+    <# Checks a Flatpak app id on Flathub. Returns 'found', 'not-found' or 'unknown'. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Id)
+    $code = Invoke-HttpStatus -Uri "https://flathub.org/api/v2/appstream/$([uri]::EscapeDataString($Id))" -Method Get
     switch ($code) {
         200 { return 'found' }
         404 { return 'not-found' }
@@ -459,5 +472,5 @@ function Write-ValidationReport {
 
 Export-ModuleMember -Function Get-OnOffBoarderVersion, Get-OnOffBoarderCommit, Get-OnOffBoarderBuildInfo,
 Format-OnOffBoarderBuildInfo, Test-OnOffBoarderSchema, Read-JsonFile, Get-OnOffBoarderSchemaPath, Test-WingetPackageId,
-Test-SnapName, Test-AptPackageName, Read-PasswordFile, Resolve-ConfigRelativePath, Write-ValidationReport, Test-IsWindowsHost,
+Test-SnapName, Test-FlatpakAppId, Test-AptPackageName, Read-PasswordFile, Resolve-ConfigRelativePath, Write-ValidationReport, Test-IsWindowsHost,
 Get-EditDistance

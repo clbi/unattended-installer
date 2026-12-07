@@ -11,6 +11,21 @@ a PC was set up with.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-07
+
+### Added
+
+- Kickstart USB creator for Fedora, RHEL, Rocky Linux and AlmaLinux
+  (`rhel/New-RhelUsb.ps1`, `config/rhel.example.json`, `schemas/rhel.schema.json`):
+  dnf packages, groups and Flatpaks, updates with `dnf upgrade` and
+  `dnf-automatic`, offline `.rpm` files, UEFI and (with syslinux) BIOS boot,
+  `-Validate` and `account.passwordFile`. CI checks `ks.cfg` with `ksvalidator`.
+
+### Changed
+
+- The example configs install in English (Windows `uiLanguage` `en-US`, Linux
+  `locale` `en_US.UTF-8`). Keyboard, time zone and Windows formats stay Swedish.
+
 ## [1.0.0] - 2026-12-07
 
 First versioned release.

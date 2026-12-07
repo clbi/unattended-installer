@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/ubuntu.schema.json",
   "computerName": "ubuntu-pc",
-  "locale": "sv_SE.UTF-8",
+  "locale": "en_US.UTF-8",
   "keyboard": {
     "layout": "se",
     "variant": ""

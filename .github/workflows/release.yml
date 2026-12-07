@@ -1,7 +1,8 @@
 name: Release
 
 # Push a tag such as v1.2.0 (matching the VERSION file) to publish a release
-# with the CHANGELOG notes and a zip of the scripts.
+# with the CHANGELOG notes and a zip of the scripts. If a release for the tag
+# already exists (made in GitHub's web page), its notes and zip are filled in.
 on:
   push:
     tags: ['v*']
@@ -35,4 +36,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="$(tr -d '[:space:]' < VERSION)"
-          gh release create "$GITHUB_REF_NAME" "unattended-installer-$version.zip" --title "$GITHUB_REF_NAME" --notes-file notes.md
+          zip="unattended-installer-$version.zip"
+          # A release made by hand in GitHub for this tag gets the notes and the zip added.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md
+            gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$zip" --title "$GITHUB_REF_NAME" --notes-file notes.md
+          fi

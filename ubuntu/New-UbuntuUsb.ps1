@@ -70,6 +70,14 @@ Import-Module (Join-Path $PSScriptRoot 'OnOffBoarder.Ubuntu.psm1') -Force
 
 $config = Read-UbuntuConfig -Path $ConfigPath
 Write-Host "Config: $ConfigPath ($(@($config.apps).Count) apps)"
+Write-Host "Updates during install: $($config.updates.level)"
+$debs = @(Get-OfflineDebPackages -Config $config)
+if ($debs.Count -gt 0) {
+    Write-Host "Offline .deb packages: $($debs.Count) from $($config.updates.offlinePackagesPath)"
+}
+elseif ($config.updates.offlinePackagesPath) {
+    Write-Warning "updates.offlinePackagesPath has no .deb files: $($config.updates.offlinePackagesPath)"
+}
 if ($config.disk.wipe) {
     Write-Warning 'disk.wipe is true: the USB will ERASE the largest disk of every PC it boots, without asking.'
 }
@@ -87,6 +95,9 @@ if ($PSCmdlet.ParameterSetName -eq 'Folder') {
     $yaml = Write-UbuntuPayload @payloadArgs -Destination $OutputPath
     Write-Host "Wrote $yaml"
     Write-Host 'Copy it to the root of an Ubuntu USB stick (next to the casper folder).'
+    if ($debs.Count -gt 0) {
+        Write-Host 'Copy the onoffboarder folder (offline .deb packages) to the root of the stick too.'
+    }
     if ($config.disk.wipe) {
         Write-Host 'Add "autoinstall" before "---" on the linux line in boot/grub/grub.cfg to skip the confirmation.'
     }

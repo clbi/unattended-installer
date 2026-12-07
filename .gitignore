@@ -2,3 +2,7 @@
 config/*.json
 !config/*.example.json
 out/
+
+# Downloaded update packages
+*.msu
+*.cab

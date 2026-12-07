@@ -62,8 +62,29 @@ Describe 'Read-UbuntuConfig' {
         $cfg.account.name | Should -Be 'admin'
         $cfg.disk.wipe | Should -BeFalse
         $cfg.disk.layout | Should -Be 'lvm'
-        $cfg.updates | Should -Be 'security'
+        $cfg.updates.level | Should -Be 'all'
+        $cfg.updates.offlinePackagesPath | Should -Be ''
         @($cfg.apps).Count | Should -Be 0
+    }
+
+    It 'still accepts updates as a plain string' {
+        $p = Join-Path $TestDrive 'oldstyle.json'
+        Set-Content -Path $p -Value '{ "updates": "security" }'
+        (Read-UbuntuConfig -Path $p).updates.level | Should -Be 'security'
+    }
+
+    It 'resolves a relative offlinePackagesPath against the config folder' {
+        $dir = Join-Path $TestDrive 'cfgdir'
+        New-Item -ItemType Directory -Path (Join-Path $dir 'debs') -Force | Out-Null
+        $p = Join-Path $dir 'ubuntu.json'
+        Set-Content -Path $p -Value '{ "updates": { "level": "all", "offlinePackagesPath": "debs" } }'
+        (Read-UbuntuConfig -Path $p).updates.offlinePackagesPath | Should -Be (Resolve-Path (Join-Path $dir 'debs')).Path
+    }
+
+    It 'fails clearly when the offline packages folder is missing' {
+        $p = Join-Path $TestDrive 'nodebs.json'
+        Set-Content -Path $p -Value '{ "updates": { "offlinePackagesPath": "nope" } }'
+        { Read-UbuntuConfig -Path $p } | Should -Throw '*offlinePackagesPath*not found*'
     }
 }
 
@@ -82,6 +103,7 @@ Describe 'ConvertTo-UbuntuConfig validation' {
         @{ Case = 'a non-boolean wipe flag'; Override = @{ disk = @{ wipe = 'yes' } }; Message = '*disk.wipe*' }
         @{ Case = 'an unknown disk layout'; Override = @{ disk = @{ layout = 'raid' } }; Message = '*disk.layout*' }
         @{ Case = 'an unknown updates value'; Override = @{ updates = 'none' }; Message = '*updates*' }
+        @{ Case = 'an unknown updates.level'; Override = @{ updates = @{ level = 'none' } }; Message = '*updates.level*' }
         @{ Case = 'a bad ssh key'; Override = @{ ssh = @{ authorizedKeys = @('not a key') } }; Message = '*ssh.authorizedKeys`[0`]*' }
         @{ Case = 'an apt name with shell characters'; Override = @{ apps = @('vim; rm -rf /') }; Message = '*apps`[0`]*apt*' }
         @{ Case = 'a snap name with uppercase'; Override = @{ apps = @(@{ id = 'VLC'; source = 'snap' }) }; Message = '*apps`[0`]*snap*' }
@@ -142,7 +164,25 @@ Describe 'New-AutoinstallYaml' {
         $y.keyboard.variant | Should -Be ''
         $y.timezone | Should -Be 'Europe/Stockholm'
         $y.shutdown | Should -Be 'reboot'
-        $y.updates | Should -Be 'security'
+        $y.updates | Should -Be 'all'
+    }
+
+    It 'writes the configured update level' {
+        (Get-TestYaml (Get-TestConfig -Override @{ updates = 'security' })).updates | Should -Be 'security'
+    }
+
+    It 'has no late-commands without offline packages' {
+        (Get-TestYaml (Get-TestConfig)).ContainsKey('late-commands') | Should -BeFalse
+    }
+
+    It 'installs offline .deb packages from the stick in late-commands' {
+        $cfg = Get-TestConfig
+        $cfg.updates.offlinePackagesPath = $TestDrive
+        $cmds = @((Get-TestYaml $cfg)['late-commands'])
+        $cmds.Count | Should -Be 3
+        $cmds[0] | Should -BeLike '*cp /cdrom/onoffboarder/debs/`*.deb /target/var/cache/onoffboarder/debs/*'
+        $cmds[1] | Should -BeLike "*curtin in-target*apt-get install -y /var/cache/onoffboarder/debs/``*.deb'*"
+        $cmds[2] | Should -Be 'rm -rf /target/var/cache/onoffboarder/debs'
     }
 
     It 'creates the admin user with a hashed password' {
@@ -264,6 +304,28 @@ Describe 'Write-UbuntuPayload' {
             $text | Should -BeLike 'set timeout=5*'
             ($text -like '*autoinstall ---*') | Should -Be $wipe
         }
+    }
+}
+
+Describe 'Offline .deb packages' {
+    It 'copies only .deb files to onoffboarder/debs on the stick' {
+        $src = Join-Path $TestDrive 'debs-src'
+        New-Item -ItemType Directory -Path $src -Force | Out-Null
+        foreach ($n in 'b_1.0_amd64.deb', 'a_2.0_all.deb', 'notes.txt') { Set-Content -Path (Join-Path $src $n) -Value 'x' }
+        $cfg = Get-TestConfig
+        $cfg.updates.offlinePackagesPath = $src
+
+        (Get-OfflineDebPackages -Config $cfg).Name | Should -Be @('a_2.0_all.deb', 'b_1.0_amd64.deb')
+
+        $dest = Join-Path $TestDrive 'stick-debs'
+        Write-UbuntuPayload -Config $cfg -Destination $dest | Out-Null
+        @(Get-ChildItem -LiteralPath (Join-Path $dest 'onoffboarder/debs')).Name | Should -Be @('a_2.0_all.deb', 'b_1.0_amd64.deb')
+    }
+
+    It 'writes no debs folder without offline packages' {
+        $dest = Join-Path $TestDrive 'stick-nodebs'
+        Write-UbuntuPayload -Config (Get-TestConfig) -Destination $dest | Out-Null
+        Join-Path $dest 'onoffboarder' | Should -Not -Exist
     }
 }
 

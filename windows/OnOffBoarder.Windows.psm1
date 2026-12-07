@@ -29,6 +29,12 @@ $script:Defaults = @{
         id   = 0
     }
     apps                 = @()
+    updates              = @{
+        windowsUpdate       = $true
+        includeDrivers      = $false
+        maxRounds           = 5
+        offlinePackagesPath = ''
+    }
 }
 
 $script:PayloadFolder = 'OnOffBoarder'
@@ -58,6 +64,7 @@ function ConvertTo-OnOffBoarderConfig {
     $locIn = Get-PropertyValue $InputObject 'locale' $null
     $accIn = Get-PropertyValue $InputObject 'account' $null
     $diskIn = Get-PropertyValue $InputObject 'disk' $null
+    $updIn = Get-PropertyValue $InputObject 'updates' $null
 
     $cfg = @{
         computerName         = [string](Get-PropertyValue $InputObject 'computerName' $d.computerName)
@@ -82,6 +89,12 @@ function ConvertTo-OnOffBoarderConfig {
             id   = Get-PropertyValue $diskIn 'id' $d.disk.id
         }
         apps                 = @()
+        updates              = @{
+            windowsUpdate       = Get-PropertyValue $updIn 'windowsUpdate' $d.updates.windowsUpdate
+            includeDrivers      = Get-PropertyValue $updIn 'includeDrivers' $d.updates.includeDrivers
+            maxRounds           = Get-PropertyValue $updIn 'maxRounds' $d.updates.maxRounds
+            offlinePackagesPath = [string](Get-PropertyValue $updIn 'offlinePackagesPath' $d.updates.offlinePackagesPath)
+        }
     }
 
     $errors = New-Object System.Collections.Generic.List[string]
@@ -120,7 +133,9 @@ function ConvertTo-OnOffBoarderConfig {
     foreach ($flag in @(
             @{ Name = 'bypassHardwareChecks'; Value = $cfg.bypassHardwareChecks },
             @{ Name = 'account.autoLogon'; Value = $cfg.account.autoLogon },
-            @{ Name = 'disk.wipe'; Value = $cfg.disk.wipe })) {
+            @{ Name = 'disk.wipe'; Value = $cfg.disk.wipe },
+            @{ Name = 'updates.windowsUpdate'; Value = $cfg.updates.windowsUpdate },
+            @{ Name = 'updates.includeDrivers'; Value = $cfg.updates.includeDrivers })) {
         if ($flag.Value -isnot [bool]) {
             $errors.Add("$($flag.Name) must be true or false.")
         }
@@ -131,6 +146,14 @@ function ConvertTo-OnOffBoarderConfig {
     }
     else {
         $cfg.disk.id = [int]$cfg.disk.id
+    }
+
+    $rounds = $cfg.updates.maxRounds
+    if (-not ($rounds -is [int] -or $rounds -is [long]) -or $rounds -lt 1 -or $rounds -gt 20) {
+        $errors.Add('updates.maxRounds must be a whole number from 1 to 20.')
+    }
+    else {
+        $cfg.updates.maxRounds = [int]$rounds
     }
 
     $appsIn = @(Get-PropertyValue $InputObject 'apps' @())
@@ -188,7 +211,59 @@ function Read-OnOffBoarderConfig {
     catch {
         throw "Config file $Path is not valid JSON: $($_.Exception.Message)"
     }
-    return ConvertTo-OnOffBoarderConfig -InputObject $obj
+    $cfg = ConvertTo-OnOffBoarderConfig -InputObject $obj
+
+    # A relative offlinePackagesPath is relative to the config file.
+    $pkgPath = $cfg.updates.offlinePackagesPath
+    if ($pkgPath) {
+        if (-not [System.IO.Path]::IsPathRooted($pkgPath)) {
+            $pkgPath = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Path).Path) $pkgPath
+        }
+        if (-not (Test-Path -LiteralPath $pkgPath -PathType Container)) {
+            throw "updates.offlinePackagesPath folder not found: $pkgPath"
+        }
+        $cfg.updates.offlinePackagesPath = (Resolve-Path -LiteralPath $pkgPath).Path
+    }
+    return $cfg
+}
+
+function Get-OfflineUpdatePackages {
+    <#
+    .SYNOPSIS
+        Lists the .msu and .cab files in updates.offlinePackagesPath, in name order
+        (the order they are applied in). Returns nothing when no folder is set.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Config)
+    $path = $Config.updates.offlinePackagesPath
+    if (-not $path) { return @() }
+    if (-not (Test-Path -LiteralPath $path -PathType Container)) {
+        throw "updates.offlinePackagesPath folder not found: $path"
+    }
+    $files = Get-ChildItem -LiteralPath $path -File |
+        Where-Object { $_.Extension -in @('.msu', '.cab') } |
+        Sort-Object Name
+    return @($files)
+}
+
+function Test-UpdatesEnabled {
+    param([Parameter(Mandatory)][hashtable]$Config)
+    return [bool]($Config.updates.windowsUpdate -or $Config.updates.offlinePackagesPath)
+}
+
+function Get-UpdatesManifestJson {
+    <#
+    .SYNOPSIS
+        Returns the updates.json content that Install-Updates.ps1 reads on the new PC.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Config)
+    $u = $Config.updates
+    return (ConvertTo-Json -InputObject ([ordered]@{
+                windowsUpdate  = [bool]$u.windowsUpdate
+                includeDrivers = [bool]$u.includeDrivers
+                maxRounds      = [int]$u.maxRounds
+            }))
 }
 
 function ConvertTo-UnattendPassword {
@@ -317,20 +392,31 @@ function New-UnattendXml {
 "@
     }
 
-    $firstLogon = ''
+    # First logon: apps first (winget needs the user session), then updates,
+    # which may restart the PC and carry on as a startup task.
+    $firstLogonCmds = New-Object System.Collections.Generic.List[hashtable]
     if (@($Config.apps).Count -gt 0) {
-        $cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\$($script:PayloadFolder)\Install-Apps.ps1"
-        $firstLogon = @"
-            <FirstLogonCommands>
+        $firstLogonCmds.Add(@{ Script = 'Install-Apps.ps1'; Description = 'OnOffBoarder: install apps with winget' })
+    }
+    if (Test-UpdatesEnabled -Config $Config) {
+        $firstLogonCmds.Add(@{ Script = 'Install-Updates.ps1'; Description = 'OnOffBoarder: install Windows updates' })
+    }
+    $firstLogon = ''
+    if ($firstLogonCmds.Count -gt 0) {
+        $order = 1
+        $items = foreach ($c in $firstLogonCmds) {
+            $cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\$($script:PayloadFolder)\$($c.Script)"
+            @"
                 <SynchronousCommand wcm:action="add">
-                    <Order>1</Order>
+                    <Order>$order</Order>
                     <CommandLine>$cmd</CommandLine>
-                    <Description>OnOffBoarder: install apps with winget</Description>
+                    <Description>$($c.Description)</Description>
                     <RequiresUserInput>false</RequiresUserInput>
                 </SynchronousCommand>
-            </FirstLogonCommands>
-
 "@
+            $order++
+        }
+        $firstLogon = "            <FirstLogonCommands>`n" + ($items -join "`n") + "`n            </FirstLogonCommands>`n"
     }
 
     $xml = @"
@@ -433,6 +519,9 @@ function Write-OnOffBoarderPayload {
           autounattend.xml
           sources\$OEM$\$1\OnOffBoarder\Install-Apps.ps1   (copied to C:\OnOffBoarder by Setup)
           sources\$OEM$\$1\OnOffBoarder\apps.json
+          sources\$OEM$\$1\OnOffBoarder\Install-Updates.ps1
+          sources\$OEM$\$1\OnOffBoarder\updates.json
+          sources\$OEM$\$1\OnOffBoarder\updates\*.msu|*.cab   (only with updates.offlinePackagesPath)
     #>
     [CmdletBinding()]
     param(
@@ -452,8 +541,22 @@ function Write-OnOffBoarderPayload {
     $installer = Join-Path (Join-Path $PSScriptRoot 'payload') 'Install-Apps.ps1'
     Copy-Item -LiteralPath $installer -Destination (Join-Path $oem 'Install-Apps.ps1') -Force
 
+    Write-Utf8File -Path (Join-Path $oem 'updates.json') -Content (Get-UpdatesManifestJson -Config $Config)
+    $updater = Join-Path (Join-Path $PSScriptRoot 'payload') 'Install-Updates.ps1'
+    Copy-Item -LiteralPath $updater -Destination (Join-Path $oem 'Install-Updates.ps1') -Force
+
+    $packages = @(Get-OfflineUpdatePackages -Config $Config)
+    if ($packages.Count -gt 0) {
+        $pkgDir = Join-Path $oem 'updates'
+        New-Item -ItemType Directory -Path $pkgDir -Force | Out-Null
+        foreach ($pkg in $packages) {
+            Write-Verbose "Copying offline update $($pkg.Name)"
+            Copy-Item -LiteralPath $pkg.FullName -Destination (Join-Path $pkgDir $pkg.Name) -Force
+        }
+    }
+
     return $oem
 }
 
 Export-ModuleMember -Function ConvertTo-OnOffBoarderConfig, Read-OnOffBoarderConfig, ConvertTo-UnattendPassword,
-New-UnattendXml, Get-AppsManifestJson, Write-OnOffBoarderPayload
+New-UnattendXml, Get-AppsManifestJson, Get-UpdatesManifestJson, Get-OfflineUpdatePackages, Write-OnOffBoarderPayload

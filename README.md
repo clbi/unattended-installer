@@ -8,8 +8,8 @@ newer, server or desktop).
 
 `windows/New-WindowsUsb.ps1` turns a Windows 10/11 ISO and a JSON config into a
 bootable USB stick. When a PC boots from it, Windows installs without questions
-(language, keyboard, time zone, local admin account), logs in once, and installs
-your apps with **winget**.
+(language, keyboard, time zone, local admin account), logs in once, installs
+your apps with **winget**, and then installs all Windows updates.
 
 ### 1. Write a config
 
@@ -34,6 +34,10 @@ notepad config\windows.json
 | `disk.wipe` | **Erase** disk `disk.id` and install there without asking | `false` |
 | `disk.id` | Disk number to erase when `disk.wipe` is true | `0` |
 | `bypassHardwareChecks` | Skip Windows 11 TPM / Secure Boot / RAM checks | `false` |
+| `updates.windowsUpdate` | Run Windows Update after the apps, restarting as needed until nothing is left | `true` |
+| `updates.includeDrivers` | Also install driver updates from Windows Update | `false` |
+| `updates.maxRounds` | Most update rounds (each may restart the PC), 1-20 | `5` |
+| `updates.offlinePackagesPath` | Folder with `.msu` / `.cab` update files to put on the stick (relative to the config file). Empty = none | empty |
 | `apps` | winget ids (`"7zip.7zip"`) or `{ "id": "...", "source": "winget" \| "msstore", "enabled": true }`. Apps with `"enabled": false` are skipped | `[]` |
 
 Find winget ids with `winget search <name>`. The example config lists about 20
@@ -46,6 +50,30 @@ install it. JSON has no comments, so this flag is how you switch apps off.
 > The password is stored base64 encoded in `autounattend.xml` (the same way
 > Windows System Image Manager does it). That is not encryption: treat the stick
 > as secret, and change the password after setup.
+
+### Updates
+
+By default the new PC is fully patched before you get it: after the apps,
+`Install-Updates.ps1` runs Windows Update through the built-in Windows Update
+Agent (no modules to download). When an update needs a restart, it registers a
+startup task that runs the script again as SYSTEM and restarts the PC, so no
+one has to log in. It stops when nothing is left or after `updates.maxRounds`
+rounds, then removes the task. The log is `C:\OnOffBoarder\install-updates.log`.
+
+**Offline patches.** To have the updates on the stick (for PCs with slow or no
+internet, or to pin a known patch level), download them from the
+[Microsoft Update Catalog](https://www.catalog.update.microsoft.com/) into a
+folder and set `updates.offlinePackagesPath`:
+
+```
+config\patches\01-servicing-stack.msu
+config\patches\02-2026-12-cumulative.msu
+```
+
+They are copied to the stick and applied at first logon with DISM, in name
+order, before Windows Update runs. Leave `windowsUpdate` on to catch anything
+newer; set it to `false` to use only the offline files. Each file must be under
+4 GB because the stick is FAT32.
 
 ### 2. Build the stick
 
@@ -74,6 +102,9 @@ tool), use folder mode. It works on any OS with PowerShell:
 autounattend.xml                                  answers for Windows Setup
 sources\$OEM$\$1\OnOffBoarder\Install-Apps.ps1    copied to C:\OnOffBoarder by Setup
 sources\$OEM$\$1\OnOffBoarder\apps.json
+sources\$OEM$\$1\OnOffBoarder\Install-Updates.ps1
+sources\$OEM$\$1\OnOffBoarder\updates.json
+sources\$OEM$\$1\OnOffBoarder\updates\*.msu        only with offlinePackagesPath
 ```
 
 At first logon, `Install-Apps.ps1` waits (up to 15 minutes) for winget and the
@@ -116,10 +147,20 @@ The format follows the Windows config where it can (`computerName`, `timeZone`,
 | `disk.wipe` | **Erase** the largest disk without asking | `false` |
 | `disk.layout` | `lvm`, `direct` or `zfs` | `lvm` |
 | `source` | Install source id, e.g. `ubuntu-desktop` (full) or `ubuntu-desktop-minimal`. Empty = the ISO's default | empty |
-| `updates` | `security` or `all` | `security` |
+| `updates.level` | Updates the installer applies before the first boot: `all` or `security` (a plain string `"updates": "all"` also works) | `all` |
+| `updates.offlinePackagesPath` | Folder with `.deb` files to put on the stick and install (relative to the config file). Empty = none | empty |
 | `apps` | apt package names (`"git"`) or `{ "id": "code", "source": "snap", "classic": true, "channel": "stable" }` | `[]` |
 
 Find apt names with `apt search <name>` and snaps with `snap find <name>`.
+
+**Updates.** With `updates.level` `all` (the default) the installer downloads
+and applies every pending update before the first boot, so the PC starts fully
+patched. Ubuntu's `unattended-upgrades` then keeps security updates coming.
+Snaps refresh themselves. To put packages on the stick, download them (for
+example `apt download <package>` on a machine with the same Ubuntu release)
+into a folder and set `updates.offlinePackagesPath`. They are copied to
+`onoffboarder/debs/` on the stick and installed at the end of the install with
+`apt-get install`, which pulls any missing dependencies from the network.
 
 > **`disk.wipe`.** With `false`, the installer stops once and asks
 > *Continue with autoinstall?* before it touches a disk; type `yes`. With
@@ -169,6 +210,7 @@ use Rufus' ISO mode or Ventoy instead.
 ```
 autoinstall.yaml       answers for the Ubuntu installer
 boot/grub/grub.cfg     timeout 5 s; "autoinstall" kernel argument if disk.wipe is true
+onoffboarder/debs/     .deb files, only with updates.offlinePackagesPath
 (everything else from the ISO)
 ```
 

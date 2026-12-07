@@ -11,7 +11,10 @@ $script:Defaults = @{
     locale       = 'en_US.UTF-8'
     timeZone     = 'Etc/UTC'
     source       = ''
-    updates      = 'security'
+    updates      = @{
+        level               = 'all'
+        offlinePackagesPath = ''
+    }
     keyboard     = @{
         layout  = 'us'
         variant = ''
@@ -69,12 +72,20 @@ function ConvertTo-UbuntuConfig {
     $sshIn = Get-PropertyValue $InputObject 'ssh' $null
     $diskIn = Get-PropertyValue $InputObject 'disk' $null
 
+    # "updates" is either the level as a string ("security" / "all"), or an
+    # object { "level": ..., "offlinePackagesPath": ... }.
+    $updIn = Get-PropertyValue $InputObject 'updates' $null
+    if ($updIn -is [string]) { $updIn = @{ level = $updIn } }
+
     $cfg = @{
         computerName = [string](Get-PropertyValue $InputObject 'computerName' $d.computerName)
         locale       = [string](Get-PropertyValue $InputObject 'locale' $d.locale)
         timeZone     = [string](Get-PropertyValue $InputObject 'timeZone' $d.timeZone)
         source       = [string](Get-PropertyValue $InputObject 'source' $d.source)
-        updates      = [string](Get-PropertyValue $InputObject 'updates' $d.updates)
+        updates      = @{
+            level               = [string](Get-PropertyValue $updIn 'level' $d.updates.level)
+            offlinePackagesPath = [string](Get-PropertyValue $updIn 'offlinePackagesPath' $d.updates.offlinePackagesPath)
+        }
         keyboard     = @{
             layout  = [string](Get-PropertyValue $kbIn 'layout' $d.keyboard.layout)
             variant = [string](Get-PropertyValue $kbIn 'variant' $d.keyboard.variant)
@@ -123,8 +134,8 @@ function ConvertTo-UbuntuConfig {
         $errors.Add("source '$($cfg.source)' must be empty or an install source id such as ubuntu-desktop.")
     }
 
-    if ($cfg.updates -notin @('security', 'all')) {
-        $errors.Add("updates must be 'security' or 'all', got '$($cfg.updates)'.")
+    if ($cfg.updates.level -notin @('security', 'all')) {
+        $errors.Add("updates.level must be 'security' or 'all', got '$($cfg.updates.level)'.")
     }
 
     $name = $cfg.account.name
@@ -245,7 +256,58 @@ function Read-UbuntuConfig {
     catch {
         throw "Config file $Path is not valid JSON: $($_.Exception.Message)"
     }
-    return ConvertTo-UbuntuConfig -InputObject $obj
+    $cfg = ConvertTo-UbuntuConfig -InputObject $obj
+
+    # A relative offlinePackagesPath is relative to the config file.
+    $pkgPath = $cfg.updates.offlinePackagesPath
+    if ($pkgPath) {
+        if (-not [System.IO.Path]::IsPathRooted($pkgPath)) {
+            $pkgPath = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Path).Path) $pkgPath
+        }
+        if (-not (Test-Path -LiteralPath $pkgPath -PathType Container)) {
+            throw "updates.offlinePackagesPath folder not found: $pkgPath"
+        }
+        $cfg.updates.offlinePackagesPath = (Resolve-Path -LiteralPath $pkgPath).Path
+    }
+    return $cfg
+}
+
+# Where offline .deb packages go on the stick. The installer sees the stick at /cdrom.
+$script:OfflineDebFolder = 'onoffboarder/debs'
+
+function Get-OfflineDebPackages {
+    <#
+    .SYNOPSIS
+        Lists the .deb files in updates.offlinePackagesPath, in name order.
+        Returns nothing when no folder is set.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Config)
+    $path = $Config.updates.offlinePackagesPath
+    if (-not $path) { return @() }
+    if (-not (Test-Path -LiteralPath $path -PathType Container)) {
+        throw "updates.offlinePackagesPath folder not found: $path"
+    }
+    $files = Get-ChildItem -LiteralPath $path -File | Where-Object { $_.Extension -eq '.deb' } | Sort-Object Name
+    return @($files)
+}
+
+function Get-OfflineDebLateCommands {
+    <#
+    .SYNOPSIS
+        late-commands that install the .deb files from the stick into the new
+        system. apt resolves their dependencies (from the network if needed).
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param()
+    $src = "/cdrom/$($script:OfflineDebFolder)"
+    $dst = '/var/cache/onoffboarder/debs'
+    return @(
+        "if [ -d $src ] && ls $src/*.deb >/dev/null 2>&1; then mkdir -p /target$dst && cp $src/*.deb /target$dst/; fi",
+        "if ls /target$dst/*.deb >/dev/null 2>&1; then curtin in-target --target=/target -- sh -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y $dst/*.deb'; fi",
+        "rm -rf /target$dst"
+    )
 }
 
 function New-CryptSalt {
@@ -448,7 +510,7 @@ function New-AutoinstallYaml {
         $lines.Add('source:')
         $lines.Add("  id: $(& $q $Config.source)")
     }
-    $lines.Add("updates: $(& $q $Config.updates)")
+    $lines.Add("updates: $(& $q $Config.updates.level)")
 
     $apt = @($Config.apps | Where-Object { $_.source -eq 'apt' })
     $snaps = @($Config.apps | Where-Object { $_.source -eq 'snap' })
@@ -463,6 +525,10 @@ function New-AutoinstallYaml {
             $lines.Add("    channel: $(& $q $app.channel)")
             $lines.Add("    classic: $(ConvertTo-YamlBool $app.classic)")
         }
+    }
+    if ($Config.updates.offlinePackagesPath) {
+        $lines.Add('late-commands:')
+        foreach ($c in (Get-OfflineDebLateCommands)) { $lines.Add("  - $(& $q $c)") }
     }
     $lines.Add("shutdown: 'reboot'")
 
@@ -560,8 +626,18 @@ function Write-UbuntuPayload {
         Write-Utf8File -Path $grub -Content $patched
     }
 
+    $debs = @(Get-OfflineDebPackages -Config $Config)
+    if ($debs.Count -gt 0) {
+        $debDir = $Destination
+        foreach ($part in $script:OfflineDebFolder.Split('/')) { $debDir = Join-Path $debDir $part }
+        New-Item -ItemType Directory -Path $debDir -Force | Out-Null
+        foreach ($deb in $debs) {
+            Copy-Item -LiteralPath $deb.FullName -Destination (Join-Path $debDir $deb.Name) -Force
+        }
+    }
+
     return $yamlPath
 }
 
 Export-ModuleMember -Function ConvertTo-UbuntuConfig, Read-UbuntuConfig, New-CryptSalt, ConvertTo-Sha512CryptHash,
-New-AutoinstallYaml, Update-UbuntuGrubConfig, Write-UbuntuPayload
+New-AutoinstallYaml, Update-UbuntuGrubConfig, Write-UbuntuPayload, Get-OfflineDebPackages, Get-OfflineDebLateCommands

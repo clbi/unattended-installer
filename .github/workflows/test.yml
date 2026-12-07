@@ -60,11 +60,9 @@ jobs:
         run: |
           $pw = ConvertTo-SecureString 'Test123!' -AsPlainText -Force
           ./ubuntu/New-UbuntuUsb.ps1 -ConfigPath config/ubuntu.example.json -OutputPath out-ubuntu -Password $pw
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: Validate against Subiquity's autoinstall-schema.json
         run: |
-          python -m pip install --quiet pyyaml jsonschema
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet pyyaml jsonschema
           curl -fsSL -o autoinstall-schema.json https://raw.githubusercontent.com/canonical/subiquity/main/autoinstall-schema.json
-          python tests/ubuntu/validate_autoinstall.py autoinstall-schema.json out-ubuntu/autoinstall.yaml
+          .venv/bin/python tests/ubuntu/validate_autoinstall.py autoinstall-schema.json out-ubuntu/autoinstall.yaml

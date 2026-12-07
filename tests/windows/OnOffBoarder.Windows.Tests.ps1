@@ -38,6 +38,14 @@ Describe 'Read-OnOffBoarderConfig' {
         $cfg.locale.uiLanguage | Should -Be 'sv-SE'
         $cfg.apps.Count | Should -Be 4
         $cfg.apps[3].id | Should -Be 'Microsoft.VisualStudioCode'
+        $cfg.apps.id | Should -Not -Contain 'Google.Chrome'
+    }
+
+    It 'lists about 20 optional apps in the example config, all disabled' {
+        $raw = Get-Content -LiteralPath $examplePath -Raw | ConvertFrom-Json
+        $optional = @($raw.apps | Where-Object { $_ -isnot [string] -and $_.PSObject.Properties['enabled'] })
+        $optional.Count | Should -BeGreaterOrEqual 20
+        $optional | ForEach-Object { $_.enabled | Should -BeFalse }
     }
 
     It 'fails clearly for a missing file' {
@@ -88,6 +96,31 @@ Describe 'ConvertTo-OnOffBoarderConfig validation' {
         $cfg.apps[0].id | Should -Be 'Mozilla.Firefox'
         $cfg.apps[0].source | Should -Be 'winget'
         $cfg.apps[1].id | Should -Be '7zip.7zip'
+    }
+
+    It 'skips apps with enabled false and keeps apps with enabled true' {
+        $cfg = Get-TestConfig -Override @{ apps = @(
+                'Mozilla.Firefox',
+                @{ id = 'Google.Chrome'; enabled = $false },
+                @{ id = 'VideoLAN.VLC'; enabled = $true }
+            ) }
+        @($cfg.apps).Count | Should -Be 2
+        $cfg.apps.id | Should -Be @('Mozilla.Firefox', 'VideoLAN.VLC')
+    }
+
+    It 'skips disabled apps read from JSON' {
+        $cfg = ConvertTo-OnOffBoarderConfig -InputObject ('{ "apps": [ { "id": "Google.Chrome", "enabled": false } ] }' | ConvertFrom-Json)
+        @($cfg.apps).Count | Should -Be 0
+    }
+
+    It 'rejects an enabled value that is not true or false' {
+        { Get-TestConfig -Override @{ apps = @(@{ id = 'Google.Chrome'; enabled = 'no' }) } } |
+            Should -Throw '*apps`[0`] enabled*'
+    }
+
+    It 'still validates the id of a disabled app' {
+        { Get-TestConfig -Override @{ apps = @(@{ id = 'Foo; rm -rf'; enabled = $false }) } } |
+            Should -Throw '*apps`[0`]*'
     }
 }
 
@@ -199,6 +232,12 @@ Describe 'Write-OnOffBoarderPayload' {
         $apps = Get-Content (Join-Path $oem 'apps.json') -Raw | ConvertFrom-Json
         @($apps).Count | Should -Be 2
         $apps[0].id | Should -Be 'Mozilla.Firefox'
+    }
+
+    It 'leaves disabled apps out of apps.json' {
+        $apps = Get-AppsManifestJson -Config (Read-OnOffBoarderConfig -Path $examplePath) | ConvertFrom-Json
+        @($apps).Count | Should -Be 4
+        $apps.id | Should -Not -Contain 'Google.Chrome'
     }
 
     It 'writes UTF-8 without a byte order mark' {

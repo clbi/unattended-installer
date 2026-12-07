@@ -33,9 +33,11 @@ notepad config\windows.json
 | `disk.wipe` | **Erase** disk `disk.id` and install there without asking | `false` |
 | `disk.id` | Disk number to erase when `disk.wipe` is true | `0` |
 | `bypassHardwareChecks` | Skip Windows 11 TPM / Secure Boot / RAM checks | `false` |
-| `apps` | winget ids (`"7zip.7zip"`) or `{ "id": "...", "source": "winget" \| "msstore" }` | `[]` |
+| `apps` | winget ids (`"7zip.7zip"`) or `{ "id": "...", "source": "winget" \| "msstore", "enabled": true }`. Apps with `"enabled": false` are skipped | `[]` |
 
-Find winget ids with `winget search <name>`.
+Find winget ids with `winget search <name>`. The example config lists about 20
+common apps with `"enabled": false`; set one to `true` (or remove the flag) to
+install it. JSON has no comments, so this flag is how you switch apps off.
 
 > **Careful with `disk.wipe: true`.** A stick built with it erases the target
 > disk of *any* PC that boots from it, with no prompt. Label it.

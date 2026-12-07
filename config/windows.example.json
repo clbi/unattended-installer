@@ -24,6 +24,26 @@
     "Mozilla.Firefox",
     "7zip.7zip",
     "Notepad++.Notepad++",
-    { "id": "Microsoft.VisualStudioCode", "source": "winget" }
+    { "id": "Microsoft.VisualStudioCode", "source": "winget" },
+    { "id": "Google.Chrome",                     "enabled": false },
+    { "id": "Mozilla.Thunderbird",               "enabled": false },
+    { "id": "VideoLAN.VLC",                      "enabled": false },
+    { "id": "Adobe.Acrobat.Reader.64-bit",       "enabled": false },
+    { "id": "TheDocumentFoundation.LibreOffice", "enabled": false },
+    { "id": "Zoom.Zoom",                         "enabled": false },
+    { "id": "Microsoft.Teams",                   "enabled": false },
+    { "id": "SlackTechnologies.Slack",           "enabled": false },
+    { "id": "Discord.Discord",                   "enabled": false },
+    { "id": "Spotify.Spotify",                   "enabled": false },
+    { "id": "Valve.Steam",                       "enabled": false },
+    { "id": "Git.Git",                           "enabled": false },
+    { "id": "Python.Python.3.13",                "enabled": false },
+    { "id": "OpenJS.NodeJS.LTS",                 "enabled": false },
+    { "id": "Microsoft.PowerToys",               "enabled": false },
+    { "id": "KeePassXCTeam.KeePassXC",           "enabled": false },
+    { "id": "Bitwarden.Bitwarden",               "enabled": false },
+    { "id": "Dropbox.Dropbox",                   "enabled": false },
+    { "id": "Google.GoogleDrive",                "enabled": false },
+    { "id": "voidtools.Everything",              "enabled": false }
   ]
 }

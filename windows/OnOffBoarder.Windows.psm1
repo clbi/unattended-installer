@@ -138,20 +138,26 @@ function ConvertTo-OnOffBoarderConfig {
     $i = 0
     foreach ($app in $appsIn) {
         if ($null -eq $app) { $i++; continue }
+        $enabled = $true
         if ($app -is [string]) {
             $id = $app; $source = 'winget'
         }
         else {
             $id = [string](Get-PropertyValue $app 'id' '')
             $source = [string](Get-PropertyValue $app 'source' 'winget')
+            $enabled = Get-PropertyValue $app 'enabled' $true
         }
-        if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+\-]*$') {
+        if ($enabled -isnot [bool]) {
+            $errors.Add("apps[$i] enabled must be true or false, got '$enabled'.")
+        }
+        elseif ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+\-]*$') {
             $errors.Add("apps[$i] has an invalid winget id '$id'.")
         }
         elseif ($source -notin @('winget', 'msstore')) {
             $errors.Add("apps[$i] source must be 'winget' or 'msstore', got '$source'.")
         }
-        else {
+        elseif ($enabled) {
+            # Apps with "enabled": false stay in the config as a menu but are not installed.
             $apps.Add(@{ id = $id; source = $source })
         }
         $i++

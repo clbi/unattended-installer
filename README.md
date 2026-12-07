@@ -1,7 +1,8 @@
 # OnOffBoarder
 
 Scripts for making USB sticks that install an operating system unattended,
-together with the apps you choose. Windows is supported today; Ubuntu is planned.
+together with the apps you choose. Supports Windows 10/11 and Ubuntu (20.04 or
+newer, server or desktop).
 
 ## Windows
 
@@ -77,12 +78,108 @@ At first logon, `Install-Apps.ps1` waits (up to 15 minutes) for winget and the
 network, installs each app, and logs to `C:\OnOffBoarder\install-apps.log`. If
 something fails you can rerun it by hand.
 
+## Ubuntu
+
+`ubuntu/New-UbuntuUsb.ps1` turns an Ubuntu ISO and a JSON config into a bootable
+USB stick. When a PC boots from it, Ubuntu installs with Ubuntu's own
+[autoinstall](https://canonical-subiquity.readthedocs-hosted.com/en/latest/reference/autoinstall-reference.html):
+language, keyboard, time zone, disk layout and a local admin user, then installs
+your **apt** packages and **snaps** during the install, and reboots.
+
+It works with the server ISO and with the desktop ISO from 24.04 on. The server
+ISO is the most tested route for fully unattended installs.
+
+### 1. Write a config
+
+```powershell
+Copy-Item config/ubuntu.example.json config/ubuntu.json
+```
+
+The format follows the Windows config where it can (`computerName`, `timeZone`,
+`account`, `disk.wipe`, `apps`), but the values are Linux style.
+
+| Key | What it does | Default |
+| --- | --- | --- |
+| `computerName` | Host name (letters, digits, `-`) | `ubuntu` |
+| `locale` | Linux locale, e.g. `sv_SE.UTF-8` | `en_US.UTF-8` |
+| `keyboard.layout` / `.variant` | X keyboard layout, e.g. `se`, and variant, e.g. `nodeadkeys` | `us` / empty |
+| `timeZone` | IANA time zone, e.g. `Europe/Stockholm` | `Etc/UTC` |
+| `account.name` | Admin user (in the `sudo` group), lowercase | `admin` |
+| `account.fullName` | Display name | same as `name` |
+| `account.password` | Its password. Empty = you are prompted when building the stick | empty |
+| `account.passwordHash` | Instead of `password`: a hash from `openssl passwd -6` | empty |
+| `ssh.installServer` | Install OpenSSH server | `false` |
+| `ssh.allowPassword` | Allow SSH password logins | `false` |
+| `ssh.authorizedKeys` | Public keys (`ssh-ed25519 AAAA... you@pc`) | `[]` |
+| `disk.wipe` | **Erase** the largest disk without asking | `false` |
+| `disk.layout` | `lvm`, `direct` or `zfs` | `lvm` |
+| `source` | Install source id, e.g. `ubuntu-desktop` (full) or `ubuntu-desktop-minimal`. Empty = the ISO's default | empty |
+| `updates` | `security` or `all` | `security` |
+| `apps` | apt package names (`"git"`) or `{ "id": "code", "source": "snap", "classic": true, "channel": "stable" }` | `[]` |
+
+Find apt names with `apt search <name>` and snaps with `snap find <name>`.
+
+> **`disk.wipe`.** With `false`, the installer stops once and asks
+> *Continue with autoinstall?* before it touches a disk; type `yes`. With
+> `true`, the stick adds `autoinstall` to the boot menu's kernel line and erases
+> the **largest disk of any PC that boots from it**, with no prompt. Label it.
+
+> The password is stored as a SHA-512 crypt hash in `autoinstall.yaml`. That is
+> much better than plain text, but a weak password can still be guessed from
+> it: treat the stick as secret.
+
+### 2. Build the stick
+
+On **Windows**, in an elevated PowerShell:
+
+```powershell
+Get-Disk | Where-Object BusType -eq USB    # note the disk number
+.\ubuntu\New-UbuntuUsb.ps1 -IsoPath D:\ubuntu-24.04.3-live-server-amd64.iso -DiskNumber 2 -ConfigPath .\config\ubuntu.json
+```
+
+On **Linux**, with [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/install-ubuntu)
+(`sudo snap install powershell --classic`):
+
+```bash
+lsblk -o NAME,TRAN,SIZE,MODEL               # note the device, e.g. /dev/sdb
+sudo pwsh ./ubuntu/New-UbuntuUsb.ps1 -IsoPath ~/ubuntu-24.04.3-live-server-amd64.iso -Device /dev/sdb -ConfigPath ./config/ubuntu.json
+```
+
+Both refuse disks that are not on USB (override with `-AllowNonUsbDisk`), refuse
+system disks (Windows) or mounted disks (Linux), and ask before erasing. They
+create a GPT disk with one FAT32 partition so it boots on UEFI PCs, copy the ISO
+onto it, write `autoinstall.yaml` at the root, and set the boot menu timeout to
+5 seconds.
+
+To only generate the file (a dry run, for inspection, a VM, or a stick made
+with another tool), use folder mode. It works on any OS with PowerShell:
+
+```powershell
+./ubuntu/New-UbuntuUsb.ps1 -ConfigPath ./config/ubuntu.json -OutputPath ./out
+```
+
+Copy `out/autoinstall.yaml` to the root of a writable Ubuntu stick (next to the
+`casper` folder). A stick written with `dd` or in Rufus' DD mode is read-only, so
+use Rufus' ISO mode or Ventoy instead.
+
+### What ends up on the stick
+
+```
+autoinstall.yaml       answers for the Ubuntu installer
+boot/grub/grub.cfg     timeout 5 s; "autoinstall" kernel argument if disk.wipe is true
+(everything else from the ISO)
+```
+
+The installer logs to `/var/log/installer/` on the new system.
+
 ## Tests
 
 ```powershell
 Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser
+Install-Module powershell-yaml -Scope CurrentUser
 Invoke-Pester ./tests
 ```
 
 CI runs the tests on Windows PowerShell 5.1, PowerShell 7 on Windows, and
-PowerShell 7 on Linux.
+PowerShell 7 on Linux. It also checks the generated `autoinstall.yaml` against
+the installer's own JSON schema (`autoinstall-schema.json` from Subiquity).

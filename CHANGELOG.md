@@ -11,17 +11,14 @@ a PC was set up with.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-08
+
 ### Fixed
 
 - Ubuntu refused the example user `admin` ("reserved"), so the install stopped.
   The example configs and defaults now use `localadmin` (Windows, Ubuntu and
   Kickstart), and the Ubuntu config check now knows Subiquity's full list of
   reserved user names, so `-Validate` catches such a name before you build.
-
-## [1.1.1] - 2026-12-08
-
-### Fixed
-
 - Writing a stick on Windows no longer stops with "The disk has already been
   initialized" when the stick had a partition table. `Clear-Disk` can leave the
   disk MBR or GPT instead of RAW; the new shared `Initialize-UsbDisk` handles

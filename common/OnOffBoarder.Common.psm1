@@ -470,7 +470,44 @@ function Write-ValidationReport {
     return 0
 }
 
+# ------------------------------------------------------------------ USB disk
+
+function Initialize-UsbDisk {
+    <#
+    .SYNOPSIS
+        Erases a disk and leaves it empty with the given partition style.
+    .DESCRIPTION
+        Clear-Disk does not always leave a disk RAW: a stick that had a
+        partition table usually stays MBR or GPT, only without partitions.
+        Initialize-Disk then fails ("The disk has already been initialized"),
+        so this checks the style after clearing and initializes a RAW disk,
+        converts an empty disk of the other style with Set-Disk, and leaves a
+        disk that already has the right style as it is.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][int]$DiskNumber,
+        [Parameter(Mandatory)][ValidateSet('GPT', 'MBR')][string]$PartitionStyle
+    )
+    $disk = Get-Disk -Number $DiskNumber
+    if ([string]$disk.PartitionStyle -ne 'RAW') {
+        Clear-Disk -Number $DiskNumber -RemoveData -RemoveOEM -Confirm:$false
+        $disk = Get-Disk -Number $DiskNumber
+    }
+    $style = [string]$disk.PartitionStyle
+    if ($style -eq 'RAW') {
+        Initialize-Disk -Number $DiskNumber -PartitionStyle $PartitionStyle
+    }
+    elseif ($style -ne $PartitionStyle) {
+        Set-Disk -Number $DiskNumber -PartitionStyle $PartitionStyle
+    }
+    $final = [string](Get-Disk -Number $DiskNumber).PartitionStyle
+    if ($final -ne $PartitionStyle) {
+        throw "Disk $DiskNumber is $final after preparing it, expected $PartitionStyle."
+    }
+}
+
 Export-ModuleMember -Function Get-OnOffBoarderVersion, Get-OnOffBoarderCommit, Get-OnOffBoarderBuildInfo,
 Format-OnOffBoarderBuildInfo, Test-OnOffBoarderSchema, Read-JsonFile, Get-OnOffBoarderSchemaPath, Test-WingetPackageId,
 Test-SnapName, Test-FlatpakAppId, Test-AptPackageName, Read-PasswordFile, Resolve-ConfigRelativePath, Write-ValidationReport, Test-IsWindowsHost,
-Get-EditDistance
+Get-EditDistance, Initialize-UsbDisk

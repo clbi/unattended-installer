@@ -253,11 +253,8 @@ if ($PSCmdlet.ParameterSetName -eq 'Usb') {
         Assert-RhelIso -Root $isoRoot -Iso $IsoPath
 
         Write-Host "Preparing $target..."
-        if ($disk.PartitionStyle -ne 'RAW') {
-            Clear-Disk -Number $DiskNumber -RemoveData -RemoveOEM -Confirm:$false
-        }
         # MBR so syslinux can make the stick boot on BIOS PCs too. UEFI boots FAT32 on MBR fine.
-        Initialize-Disk -Number $DiskNumber -PartitionStyle MBR
+        Initialize-UsbDisk -DiskNumber $DiskNumber -PartitionStyle MBR
         # Windows can only format FAT32 up to 32 GB.
         $partArgs = @{ DiskNumber = $DiskNumber; AssignDriveLetter = $true; MbrType = 'FAT32'; IsActive = $true }
         if ($disk.Size -gt 32GB) { $partArgs.Size = 32GB } else { $partArgs.UseMaximumSize = $true }

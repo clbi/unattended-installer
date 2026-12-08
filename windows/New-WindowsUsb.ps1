@@ -198,10 +198,7 @@ if (-not $PSCmdlet.ShouldProcess($target, 'ERASE ALL DATA and write Windows inst
 $mounted = $null
 try {
     Write-Host "Preparing $target..."
-    if ($disk.PartitionStyle -ne 'RAW') {
-        Clear-Disk -Number $DiskNumber -RemoveData -RemoveOEM -Confirm:$false
-    }
-    Initialize-Disk -Number $DiskNumber -PartitionStyle GPT
+    Initialize-UsbDisk -DiskNumber $DiskNumber -PartitionStyle GPT
     # Windows can only format FAT32 up to 32 GB. UEFI firmware needs FAT32 to boot.
     $partArgs = @{ DiskNumber = $DiskNumber; AssignDriveLetter = $true }
     if ($disk.Size -gt 32GB) { $partArgs.Size = 32GB } else { $partArgs.UseMaximumSize = $true }

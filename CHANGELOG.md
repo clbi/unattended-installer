@@ -11,6 +11,13 @@ a PC was set up with.
 
 ## [Unreleased]
 
+### Fixed
+
+- Writing a stick on Windows no longer stops with "The disk has already been
+  initialized" when the stick had a partition table. `Clear-Disk` can leave the
+  disk MBR or GPT instead of RAW; the new shared `Initialize-UsbDisk` handles
+  RAW, MBR and GPT and is used by the Windows, Ubuntu and Kickstart creators.
+
 ## [1.1.0] - 2026-12-07
 
 ### Added

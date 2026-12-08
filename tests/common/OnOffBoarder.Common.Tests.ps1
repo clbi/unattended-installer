@@ -109,3 +109,56 @@ Describe 'Read-PasswordFile' {
         { Read-PasswordFile -Path $path } | Should -Throw '*Could not decrypt*'
     }
 }
+
+Describe 'Initialize-UsbDisk' {
+    BeforeAll {
+        # The Storage cmdlets exist only on Windows. Stubs let Pester mock them on Linux too.
+        foreach ($name in 'Get-Disk', 'Clear-Disk', 'Initialize-Disk', 'Set-Disk') {
+            if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
+                Set-Item -Path "function:global:$name" -Value { param([int]$Number, [string]$PartitionStyle, [switch]$RemoveData, [switch]$RemoveOEM, [switch]$Confirm) }
+            }
+        }
+    }
+
+    BeforeEach {
+        # Each test sets the states Get-Disk returns, in order.
+        $script:diskStates = [System.Collections.Generic.Queue[string]]::new()
+        Mock -ModuleName OnOffBoarder.Common Get-Disk { [pscustomobject]@{ PartitionStyle = $script:diskStates.Dequeue() } }
+        Mock -ModuleName OnOffBoarder.Common Clear-Disk { }
+        Mock -ModuleName OnOffBoarder.Common Initialize-Disk { }
+        Mock -ModuleName OnOffBoarder.Common Set-Disk { }
+    }
+
+    It 'initializes a RAW disk without clearing it' {
+        'RAW', 'GPT' | ForEach-Object { $script:diskStates.Enqueue($_) }
+        Initialize-UsbDisk -DiskNumber 3 -PartitionStyle GPT
+        Should -Invoke -ModuleName OnOffBoarder.Common Clear-Disk -Times 0 -Exactly
+        Should -Invoke -ModuleName OnOffBoarder.Common Initialize-Disk -Times 1 -Exactly -ParameterFilter { $PartitionStyle -eq 'GPT' }
+    }
+
+    It 'converts a disk that Clear-Disk left as MBR to GPT' {
+        'MBR', 'MBR', 'GPT' | ForEach-Object { $script:diskStates.Enqueue($_) }
+        Initialize-UsbDisk -DiskNumber 3 -PartitionStyle GPT
+        Should -Invoke -ModuleName OnOffBoarder.Common Clear-Disk -Times 1 -Exactly
+        Should -Invoke -ModuleName OnOffBoarder.Common Initialize-Disk -Times 0 -Exactly
+        Should -Invoke -ModuleName OnOffBoarder.Common Set-Disk -Times 1 -Exactly -ParameterFilter { $PartitionStyle -eq 'GPT' }
+    }
+
+    It 'leaves a cleared disk that already has the right style alone' {
+        'MBR', 'MBR', 'MBR' | ForEach-Object { $script:diskStates.Enqueue($_) }
+        Initialize-UsbDisk -DiskNumber 3 -PartitionStyle MBR
+        Should -Invoke -ModuleName OnOffBoarder.Common Initialize-Disk -Times 0 -Exactly
+        Should -Invoke -ModuleName OnOffBoarder.Common Set-Disk -Times 0 -Exactly
+    }
+
+    It 'initializes a disk that Clear-Disk left RAW' {
+        'GPT', 'RAW', 'MBR' | ForEach-Object { $script:diskStates.Enqueue($_) }
+        Initialize-UsbDisk -DiskNumber 3 -PartitionStyle MBR
+        Should -Invoke -ModuleName OnOffBoarder.Common Initialize-Disk -Times 1 -Exactly -ParameterFilter { $PartitionStyle -eq 'MBR' }
+    }
+
+    It 'fails when the disk does not end up with the right style' {
+        'GPT', 'GPT', 'GPT' | ForEach-Object { $script:diskStates.Enqueue($_) }
+        { Initialize-UsbDisk -DiskNumber 3 -PartitionStyle MBR } | Should -Throw '*expected MBR*'
+    }
+}

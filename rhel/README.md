@@ -28,7 +28,7 @@ The format is the same as the Ubuntu config where it can be.
 | `locale` | Linux locale, e.g. `sv_SE.UTF-8` | `en_US.UTF-8` |
 | `keyboard.layout` / `.variant` | X keyboard layout, e.g. `se` (or `se,us`), and variant, e.g. `nodeadkeys` | `us` / empty |
 | `timeZone` | IANA time zone, e.g. `Europe/Stockholm` | `Etc/UTC` |
-| `account.name` | Admin user (in the `wheel` group, so it can `sudo`), lowercase. `root` is locked | `admin` |
+| `account.name` | Admin user (in the `wheel` group, so it can `sudo`), lowercase. `root` is locked | `localadmin` |
 | `account.fullName` | Display name (no `"` or `\`) | same as `name` |
 | `account.password` | Its password. Empty = you are prompted when building the stick | empty |
 | `account.passwordHash` | Instead of `password`: a hash from `tools/New-PasswordHash.ps1` or `openssl passwd -6` | empty |

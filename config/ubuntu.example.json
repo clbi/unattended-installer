@@ -8,7 +8,7 @@
   },
   "timeZone": "Europe/Stockholm",
   "account": {
-    "name": "admin",
+    "name": "localadmin",
     "fullName": "Administratör",
     "password": "",
     "passwordHash": "",

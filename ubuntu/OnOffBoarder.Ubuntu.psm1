@@ -20,7 +20,7 @@ $script:Defaults = @{
         variant = ''
     }
     account      = @{
-        name         = 'admin'
+        name         = 'localadmin'
         fullName     = ''
         password     = ''
         passwordHash = ''
@@ -41,10 +41,22 @@ $script:Defaults = @{
 # Alphabet used by crypt(3) for salts and hashes.
 $script:CryptAlphabet = './0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 
-# Names Ubuntu reserves for system accounts; the installer refuses them.
-$script:ReservedUserNames = @('root', 'daemon', 'bin', 'sys', 'sync', 'games', 'man', 'lp', 'mail', 'news', 'uucp',
-    'proxy', 'www-data', 'backup', 'list', 'irc', 'gnats', 'nobody', 'systemd-network', 'systemd-resolve',
-    'messagebus', 'syslog', 'sshd')
+# Names Ubuntu's installer (Subiquity) refuses for the first user: system users and
+# groups, and 'admin', the group Ubuntu uses for sudo. Copied from
+# https://github.com/canonical/subiquity/blob/main/reserved-usernames, plus systemd's own users.
+$script:ReservedUserNames = @(
+    'root', 'daemon', 'bin', 'sys', 'sync', 'games', 'man', 'lp', 'mail', 'news', 'uucp', 'proxy', 'www-data',
+    'backup', 'list', 'irc', 'gnats', 'nobody', 'adm', 'tty', 'disk', 'kmem', 'dialout', 'fax', 'voice', 'cdrom',
+    'floppy', 'tape', 'sudo', 'audio', 'dip', 'operator', 'src', 'shadow', 'utmp', 'video', 'sasl', 'plugdev',
+    'staff', 'users', 'nogroup', 'netplan', 'ftn', 'mysql', 'tac-plus', 'alias', 'qmail', 'qmaild', 'qmails',
+    'qmailr', 'qmailq', 'qmaill', 'qmailp', 'asterisk', 'vpopmail', 'vchkpw', 'slurm', 'hacluster', 'haclient',
+    'grsec-tpe', 'grsec-sock-all', 'grsec-sock-clt', 'grsec-sock-srv', 'grsec-proc', 'ceph', 'opensrf',
+    'libvirt-qemu', 'admin', 'Debian-exim', 'bind', 'crontab', 'cupsys', 'dcc', 'dhcp', 'dictd', 'dnsmasq',
+    'dovecot', 'fetchmail', 'firebird', 'ftp', 'fuse', 'gdm', 'haldaemon', 'hplilp', 'identd', 'input', 'jwhois',
+    'klog', 'kvm', 'lpadmin', 'maas', 'messagebus', 'mythtv', 'netdev', 'powerdev', 'radvd', 'render', 'saned',
+    'sbuild', 'scanner', 'sgx', 'slocate', 'ssh', 'sshd', 'ssl-cert', 'sslwrap', 'statd', 'syslog', 'telnetd',
+    'tftpd', 'systemd-network', 'systemd-resolve'
+)
 
 function Get-PropertyValue {
     param($Object, [string]$Name, $Default)

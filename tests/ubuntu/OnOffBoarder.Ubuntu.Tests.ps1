@@ -14,7 +14,7 @@ BeforeAll {
             locale       = 'sv_SE.UTF-8'
             timeZone     = 'Europe/Stockholm'
             keyboard     = @{ layout = 'se'; variant = '' }
-            account      = @{ name = 'admin'; fullName = "Claes O'Brien"; password = 'Hello world!' }
+            account      = @{ name = 'localadmin'; fullName = "Claes O'Brien"; password = 'Hello world!' }
             apps         = @('git', @{ id = 'code'; source = 'snap'; classic = $true }, @{ id = 'vlc'; source = 'snap' })
         }
         foreach ($k in $Override.Keys) { $base[$k] = $Override[$k] }
@@ -59,7 +59,7 @@ Describe 'Read-UbuntuConfig' {
         Set-Content -Path $p -Value '{}'
         $cfg = Read-UbuntuConfig -Path $p
         $cfg.computerName | Should -Be 'ubuntu'
-        $cfg.account.name | Should -Be 'admin'
+        $cfg.account.name | Should -Be 'localadmin'
         $cfg.disk.wipe | Should -BeFalse
         $cfg.disk.layout | Should -Be 'lvm'
         $cfg.updates.level | Should -Be 'all'
@@ -97,10 +97,12 @@ Describe 'ConvertTo-UbuntuConfig validation' {
         @{ Case = 'a bad keyboard layout'; Override = @{ keyboard = @{ layout = 'Swedish' } }; Message = '*keyboard.layout*' }
         @{ Case = 'an uppercase user name'; Override = @{ account = @{ name = 'Admin'; password = 'x' } }; Message = '*account.name*' }
         @{ Case = 'the root user'; Override = @{ account = @{ name = 'root'; password = 'x' } }; Message = '*reserved*' }
-        @{ Case = 'a full name with a colon'; Override = @{ account = @{ name = 'admin'; fullName = 'a:b' } }; Message = '*fullName*' }
-        @{ Case = 'a malformed password hash'; Override = @{ account = @{ name = 'admin'; passwordHash = 'secret' } }; Message = '*passwordHash*' }
-        @{ Case = 'both password and hash'; Override = @{ account = @{ name = 'admin'; password = 'x'; passwordHash = '$6$abc$def' } }; Message = '*only one of*password, passwordHash*' }
-        @{ Case = 'both password file and hash'; Override = @{ account = @{ name = 'admin'; passwordFile = 'a.secret'; passwordHash = '$6$abc$def' } }; Message = '*only one of*passwordHash, passwordFile*' }
+        @{ Case = 'the admin user'; Override = @{ account = @{ name = 'admin'; password = 'x' } }; Message = '*admin*reserved*' }
+        @{ Case = 'the sudo group name'; Override = @{ account = @{ name = 'sudo'; password = 'x' } }; Message = '*reserved*' }
+        @{ Case = 'a full name with a colon'; Override = @{ account = @{ name = 'localadmin'; fullName = 'a:b' } }; Message = '*fullName*' }
+        @{ Case = 'a malformed password hash'; Override = @{ account = @{ name = 'localadmin'; passwordHash = 'secret' } }; Message = '*passwordHash*' }
+        @{ Case = 'both password and hash'; Override = @{ account = @{ name = 'localadmin'; password = 'x'; passwordHash = '$6$abc$def' } }; Message = '*only one of*password, passwordHash*' }
+        @{ Case = 'both password file and hash'; Override = @{ account = @{ name = 'localadmin'; passwordFile = 'a.secret'; passwordHash = '$6$abc$def' } }; Message = '*only one of*passwordHash, passwordFile*' }
         @{ Case = 'a non-boolean wipe flag'; Override = @{ disk = @{ wipe = 'yes' } }; Message = '*disk.wipe*' }
         @{ Case = 'an unknown disk layout'; Override = @{ disk = @{ layout = 'raid' } }; Message = '*disk.layout*' }
         @{ Case = 'an unknown updates value'; Override = @{ updates = 'none' }; Message = '*updates*' }
@@ -217,7 +219,7 @@ Describe 'New-AutoinstallYaml' {
     It 'creates the admin user with a hashed password' {
         $y = Get-TestYaml (Get-TestConfig)
         $y.identity.hostname | Should -Be 'pc-01'
-        $y.identity.username | Should -Be 'admin'
+        $y.identity.username | Should -Be 'localadmin'
         $y.identity.realname | Should -Be "Claes O'Brien"
         $y.identity.password | Should -BeExactly '$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1'
         (New-AutoinstallYaml -Config (Get-TestConfig)) | Should -Not -BeLike '*Hello world!*'
@@ -225,20 +227,20 @@ Describe 'New-AutoinstallYaml' {
 
     It 'uses a ready-made password hash as is' {
         $hash = '$6$abc$xyz'
-        $y = Get-TestYaml (Get-TestConfig -Override @{ account = @{ name = 'admin'; passwordHash = $hash } })
+        $y = Get-TestYaml (Get-TestConfig -Override @{ account = @{ name = 'localadmin'; passwordHash = $hash } })
         $y.identity.password | Should -BeExactly $hash
-        $y.identity.realname | Should -Be 'admin'
+        $y.identity.realname | Should -Be 'localadmin'
     }
 
     It 'lets -Password override the config password' {
         $secure = ConvertTo-SecureString 'Hello world!' -AsPlainText -Force
-        $cfg = Get-TestConfig -Override @{ account = @{ name = 'admin'; password = 'other' } }
+        $cfg = Get-TestConfig -Override @{ account = @{ name = 'localadmin'; password = 'other' } }
         $y = Get-TestYaml $cfg -Extra @{ Password = $secure }
         $y.identity.password | Should -BeLike '$6$saltstring$svn8UoSV*'
     }
 
     It 'refuses to build without a password' {
-        $cfg = Get-TestConfig -Override @{ account = @{ name = 'admin' } }
+        $cfg = Get-TestConfig -Override @{ account = @{ name = 'localadmin' } }
         { New-AutoinstallYaml -Config $cfg } | Should -Throw '*No password*'
     }
 
@@ -315,7 +317,7 @@ Describe 'Write-UbuntuPayload' {
         $path | Should -Be (Join-Path $dest 'autoinstall.yaml')
         $bytes = [IO.File]::ReadAllBytes($path)
         $bytes[0] | Should -Be ([byte][char]'#')
-        (ConvertFrom-Yaml ([IO.File]::ReadAllText($path))).identity.username | Should -Be 'admin'
+        (ConvertFrom-Yaml ([IO.File]::ReadAllText($path))).identity.username | Should -Be 'localadmin'
     }
 
     It 'patches grub.cfg on the stick according to disk.wipe' {
@@ -361,7 +363,7 @@ Describe 'Offline .deb packages' {
 Describe 'New-UbuntuUsb.ps1 folder mode' {
     It 'writes only autoinstall.yaml and the stick marker as a dry run' {
         $cfgPath = Join-Path $TestDrive 'ubuntu.json'
-        Set-Content -Path $cfgPath -Value '{ "account": { "name": "admin", "password": "Test123!" }, "apps": ["git"] }'
+        Set-Content -Path $cfgPath -Value '{ "account": { "name": "localadmin", "password": "Test123!" }, "apps": ["git"] }'
         $out = Join-Path $TestDrive 'out'
         & $scriptPath -ConfigPath $cfgPath -OutputPath $out 6>$null
         @(Get-ChildItem -LiteralPath $out -Recurse -File | Sort-Object Name).Name | Should -Be @('autoinstall.yaml', 'onoffboarder-stick.json')

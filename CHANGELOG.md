@@ -11,6 +11,8 @@ a PC was set up with.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-08
+
 ### Fixed
 
 - Writing a stick on Windows no longer stops with "The disk has already been

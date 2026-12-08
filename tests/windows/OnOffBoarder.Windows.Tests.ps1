@@ -9,7 +9,7 @@ BeforeAll {
         param([hashtable]$Override = @{})
         $base = @{
             computerName = 'PC-01'
-            account      = @{ name = 'admin'; password = 'P@ss w0rd!'; autoLogon = $true }
+            account      = @{ name = 'localadmin'; password = 'P@ss w0rd!'; autoLogon = $true }
             locale       = @{ uiLanguage = 'sv-SE'; inputLocale = 'sv-SE'; systemLocale = 'sv-SE'; userLocale = 'sv-SE' }
             apps         = @('Mozilla.Firefox', @{ id = '7zip.7zip'; source = 'winget' })
         }
@@ -122,8 +122,8 @@ Describe 'ConvertTo-OnOffBoarderConfig validation' {
         @{ Case = 'an account name with @'; Override = @{ account = @{ name = 'me@home' } }; Message = '*account.name*' }
         @{ Case = 'a non-boolean wipe flag'; Override = @{ disk = @{ wipe = 'yes' } }; Message = '*disk.wipe*' }
         @{ Case = 'a negative disk id'; Override = @{ disk = @{ id = -1 } }; Message = '*disk.id*' }
-        @{ Case = 'both password and passwordFile'; Override = @{ account = @{ name = 'admin'; password = 'x'; passwordFile = 'a.secret' } }; Message = '*passwordFile*not both*' }
-        @{ Case = 'a non-boolean forcePasswordChange'; Override = @{ account = @{ name = 'admin'; forcePasswordChange = 'yes' } }; Message = '*account.forcePasswordChange*' }
+        @{ Case = 'both password and passwordFile'; Override = @{ account = @{ name = 'localadmin'; password = 'x'; passwordFile = 'a.secret' } }; Message = '*passwordFile*not both*' }
+        @{ Case = 'a non-boolean forcePasswordChange'; Override = @{ account = @{ name = 'localadmin'; forcePasswordChange = 'yes' } }; Message = '*account.forcePasswordChange*' }
         @{ Case = 'an app id with shell characters'; Override = @{ apps = @('Foo; rm -rf') }; Message = '*apps`[0`]*' }
         @{ Case = 'an unknown app source'; Override = @{ apps = @(@{ id = 'Foo.Bar'; source = 'choco' }) }; Message = '*source*' }
         @{ Case = 'a non-boolean windowsUpdate'; Override = @{ updates = @{ windowsUpdate = 'yes' } }; Message = '*updates.windowsUpdate*' }
@@ -207,7 +207,7 @@ Describe 'New-UnattendXml' {
 
     It 'creates the local admin account with an encoded password' {
         $p = Get-UnattendDoc (Get-TestConfig)
-        (Select-Unattend $p '//u:LocalAccount/u:Name')[0].InnerText | Should -Be 'admin'
+        (Select-Unattend $p '//u:LocalAccount/u:Name')[0].InnerText | Should -Be 'localadmin'
         (Select-Unattend $p '//u:LocalAccount/u:Group')[0].InnerText | Should -Be 'Administrators'
         (Select-Unattend $p '//u:LocalAccount/u:Password/u:PlainText')[0].InnerText | Should -Be 'false'
         (Select-Unattend $p '//u:LocalAccount/u:Password/u:Value')[0].InnerText | Should -Be 'UABAAHMAcwAgAHcAMAByAGQAIQBQAGEAcwBzAHcAbwByAGQA'
@@ -288,14 +288,14 @@ Describe 'New-UnattendXml' {
     }
 
     It 'leaves the registry alone without auto logon' {
-        $lines = Get-FirstLogonLines (Get-TestConfig -Override @{ account = @{ name = 'admin'; autoLogon = $false } })
+        $lines = Get-FirstLogonLines (Get-TestConfig -Override @{ account = @{ name = 'localadmin'; autoLogon = $false } })
         @($lines | Where-Object { $_ -like 'reg.exe*' }).Count | Should -Be 0
     }
 
     It 'asks for a new password at the next sign-in with forcePasswordChange, as the last step' {
-        (Get-FirstLogonLines (Get-TestConfig)) | Should -Not -Contain 'net.exe user "admin" /logonpasswordchg:yes'
-        $cfg = Get-TestConfig -Override @{ account = @{ name = 'admin'; password = 'x'; forcePasswordChange = $true } }
-        (Get-FirstLogonLines $cfg)[-1] | Should -Be 'net.exe user "admin" /logonpasswordchg:yes'
+        (Get-FirstLogonLines (Get-TestConfig)) | Should -Not -Contain 'net.exe user "localadmin" /logonpasswordchg:yes'
+        $cfg = Get-TestConfig -Override @{ account = @{ name = 'localadmin'; password = 'x'; forcePasswordChange = $true } }
+        (Get-FirstLogonLines $cfg)[-1] | Should -Be 'net.exe user "localadmin" /logonpasswordchg:yes'
     }
 
     It 'names the OnOffBoarder version in a comment when given build info' {
@@ -306,7 +306,7 @@ Describe 'New-UnattendXml' {
     }
 
     It 'skips auto logon when disabled' {
-        $p = Get-UnattendDoc (Get-TestConfig -Override @{ account = @{ name = 'admin'; autoLogon = $false } })
+        $p = Get-UnattendDoc (Get-TestConfig -Override @{ account = @{ name = 'localadmin'; autoLogon = $false } })
         (Select-Unattend $p '//u:AutoLogon').Count | Should -Be 0
     }
 }

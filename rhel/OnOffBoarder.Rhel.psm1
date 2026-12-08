@@ -26,7 +26,7 @@ $script:Defaults = @{
         variant = ''
     }
     account      = @{
-        name         = 'admin'
+        name         = 'localadmin'
         fullName     = ''
         password     = ''
         passwordHash = ''

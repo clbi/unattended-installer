@@ -94,7 +94,7 @@ Swedish keyboard, Swedish formats and Swedish time zone. `uiLanguage` must be a
 language that is on the ISO, so use an English (or multi-language) ISO, or set
 it to `sv-SE` with a Swedish ISO.
 | `timeZone` | Windows time zone id (`tzutil /l`) | `W. Europe Standard Time` |
-| `account.name` | Local administrator account | `admin` |
+| `account.name` | Local administrator account | `localadmin` |
 | `account.password` | Its password **in plain text**. Empty = you are prompted when building the stick (recommended) | empty |
 | `account.passwordFile` | Instead of `password`: an encrypted password file, see [Passwords](#passwords) | empty |
 | `account.autoLogon` | Log in once automatically so apps install without you | `true` |
@@ -210,7 +210,7 @@ The format follows the Windows config where it can (`computerName`, `timeZone`,
 | `locale` | Linux locale, e.g. `sv_SE.UTF-8` | `en_US.UTF-8` |
 | `keyboard.layout` / `.variant` | X keyboard layout, e.g. `se`, and variant, e.g. `nodeadkeys` | `us` / empty |
 | `timeZone` | IANA time zone, e.g. `Europe/Stockholm` | `Etc/UTC` |
-| `account.name` | Admin user (in the `sudo` group), lowercase | `admin` |
+| `account.name` | Admin user (in the `sudo` group), lowercase. Ubuntu refuses system names such as `admin`, `root` and `sudo`; `-Validate` checks this | `localadmin` |
 | `account.fullName` | Display name | same as `name` |
 | `account.password` | Its password **in plain text**. Empty = you are prompted when building the stick | empty |
 | `account.passwordHash` | Instead of `password`: a hash from `tools/New-PasswordHash.ps1` or `openssl passwd -6` (recommended) | empty |

@@ -11,6 +11,13 @@ a PC was set up with.
 
 ## [Unreleased]
 
+### Fixed
+
+- Ubuntu refused the example user `admin` ("reserved"), so the install stopped.
+  The example configs and defaults now use `localadmin` (Windows, Ubuntu and
+  Kickstart), and the Ubuntu config check now knows Subiquity's full list of
+  reserved user names, so `-Validate` catches such a name before you build.
+
 ## [1.1.1] - 2026-12-08
 
 ### Fixed

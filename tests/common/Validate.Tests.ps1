@@ -23,7 +23,7 @@ Describe '-Validate' {
 
     It 'fails with every problem listed for <_>' -TestCases @('windows', 'ubuntu', 'rhel') {
         $p = Join-Path $TestDrive "$_-bad.json"
-        Set-Content -LiteralPath $p -Value '{ "computerName": "bad name!", "acount": { "name": "admin" }, "disk": { "wipe": "yes" } }'
+        Set-Content -LiteralPath $p -Value '{ "computerName": "bad name!", "acount": { "name": "localadmin" }, "disk": { "wipe": "yes" } }'
         $r = Invoke-Validate $_ $p
         $r.ExitCode | Should -Be 1
         $r.Output | Should -BeLike "*acount: unknown key*Did you mean 'account'?*"
@@ -33,7 +33,7 @@ Describe '-Validate' {
 
     It 'warns about a plain text password for <_>' -TestCases @('windows', 'ubuntu', 'rhel') {
         $p = Join-Path $TestDrive "$_-pw.json"
-        Set-Content -LiteralPath $p -Value '{ "account": { "name": "admin", "password": "Secret123!" } }'
+        Set-Content -LiteralPath $p -Value '{ "account": { "name": "localadmin", "password": "Secret123!" } }'
         $r = Invoke-Validate $_ $p
         $r.ExitCode | Should -Be 0
         $r.Output | Should -BeLike '*WARNING*account.password is in plain text*'

@@ -13,7 +13,7 @@ BeforeAll {
             locale       = 'sv_SE.UTF-8'
             timeZone     = 'Europe/Stockholm'
             keyboard     = @{ layout = 'se'; variant = '' }
-            account      = @{ name = 'admin'; fullName = "Claes O'Brien"; password = 'Hello world!' }
+            account      = @{ name = 'localadmin'; fullName = "Claes O'Brien"; password = 'Hello world!' }
             apps         = @('git', '@development', @{ id = 'org.videolan.VLC'; source = 'flatpak' })
         }
         foreach ($k in $Override.Keys) { $base[$k] = $Override[$k] }
@@ -108,7 +108,7 @@ Describe 'Read-RhelConfig' {
         $p = Join-Path $TestDrive 'empty.json'
         Set-Content -Path $p -Value '{}'
         $cfg = Read-RhelConfig -Path $p
-        $cfg.account.name | Should -Be 'admin'
+        $cfg.account.name | Should -Be 'localadmin'
         $cfg.disk.wipe | Should -BeFalse
         $cfg.disk.layout | Should -Be 'lvm'
         $cfg.environment | Should -Be ''
@@ -139,8 +139,8 @@ Describe 'ConvertTo-RhelConfig validation' {
         @{ Case = 'a variant with two layouts'; Override = @{ keyboard = @{ layout = 'se,us'; variant = 'nodeadkeys' } }; Message = '*single keyboard.layout*' }
         @{ Case = 'an upper case user'; Override = @{ account = @{ name = 'Admin'; password = 'x' } }; Message = '*account.name*' }
         @{ Case = 'a system user'; Override = @{ account = @{ name = 'root'; password = 'x' } }; Message = '*system account*' }
-        @{ Case = 'quotes in the full name'; Override = @{ account = @{ name = 'admin'; fullName = 'A "B"'; password = 'x' } }; Message = '*fullName*' }
-        @{ Case = 'password and hash together'; Override = @{ account = @{ name = 'admin'; password = 'x'; passwordHash = '$6$a$b' } }; Message = '*only one of*' }
+        @{ Case = 'quotes in the full name'; Override = @{ account = @{ name = 'localadmin'; fullName = 'A "B"'; password = 'x' } }; Message = '*fullName*' }
+        @{ Case = 'password and hash together'; Override = @{ account = @{ name = 'localadmin'; password = 'x'; passwordHash = '$6$a$b' } }; Message = '*only one of*' }
         @{ Case = 'an unknown disk layout'; Override = @{ disk = @{ layout = 'zfs' } }; Message = '*disk.layout*' }
         @{ Case = 'a string for disk.wipe'; Override = @{ disk = @{ wipe = 'yes' } }; Message = '*disk.wipe*' }
         @{ Case = 'an unknown update level'; Override = @{ updates = @{ level = 'some' } }; Message = '*updates.level*' }
@@ -194,13 +194,13 @@ Describe 'New-Kickstart' {
         $ks = (Get-TestKs (Get-TestConfig)) -split "`n"
         $ks | Should -Contain 'rootpw --lock'
         $user = $ks | Where-Object { $_ -like 'user *' }
-        $user | Should -BeLike "user --name=admin --gecos=`"Claes O'Brien`" --groups=wheel --iscrypted --password=`$6`$saltstring`$*"
+        $user | Should -BeLike "user --name=localadmin --gecos=`"Claes O'Brien`" --groups=wheel --iscrypted --password=`$6`$saltstring`$*"
         $user | Should -Not -BeLike '*Hello world*'
     }
 
     It 'uses a ready-made password hash as is' {
         $hash = '$6$abc$' + ('x' * 86)
-        $cfg = Get-TestConfig -Override @{ account = @{ name = 'admin'; passwordHash = $hash } }
+        $cfg = Get-TestConfig -Override @{ account = @{ name = 'localadmin'; passwordHash = $hash } }
         (Get-TestKs $cfg) | Should -BeLike "*--password=$hash`n*"
     }
 
@@ -212,7 +212,7 @@ Describe 'New-Kickstart' {
     }
 
     It 'refuses to build without a password' {
-        $cfg = Get-TestConfig -Override @{ account = @{ name = 'admin' } }
+        $cfg = Get-TestConfig -Override @{ account = @{ name = 'localadmin' } }
         { New-Kickstart -Config $cfg } | Should -Throw '*No password*'
     }
 
@@ -251,7 +251,7 @@ Describe 'New-Kickstart' {
         $key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGk claes@laptop'
         $ks = Get-TestKs (Get-TestConfig -Override @{ ssh = @{ installServer = $true; authorizedKeys = @($key) } })
         $lines = $ks -split "`n"
-        $lines | Should -Contain "sshkey --username=admin `"$key`""
+        $lines | Should -Contain "sshkey --username=localadmin `"$key`""
         $lines | Should -Contain 'services --enabled=sshd'
         $lines | Should -Contain 'firewall --enabled --service=ssh'
         Get-KsSection $ks '%packages' | Should -Contain 'openssh-server'
@@ -402,7 +402,7 @@ Describe 'Write-RhelPayload' {
 Describe 'New-RhelUsb.ps1 folder mode' {
     It 'writes ks.cfg and syslinux.cfg as a dry run' {
         $cfgPath = Join-Path $TestDrive 'rhel.json'
-        Set-Content -Path $cfgPath -Value '{ "account": { "name": "admin", "password": "Test123!" }, "apps": ["git"] }'
+        Set-Content -Path $cfgPath -Value '{ "account": { "name": "localadmin", "password": "Test123!" }, "apps": ["git"] }'
         $out = Join-Path $TestDrive 'out'
         & $scriptPath -ConfigPath $cfgPath -OutputPath $out 6>$null
         @(Get-ChildItem -LiteralPath $out -Recurse -File | ForEach-Object Name | Sort-Object) | Should -Be @('ks.cfg', 'syslinux.cfg')

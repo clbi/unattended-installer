@@ -20,7 +20,7 @@ $script:Defaults = @{
         userLocale   = 'en-US'
     }
     account              = @{
-        name                = 'admin'
+        name                = 'localadmin'
         password            = ''
         passwordFile        = ''
         autoLogon           = $true

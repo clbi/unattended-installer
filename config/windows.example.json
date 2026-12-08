@@ -12,7 +12,7 @@
   },
   "timeZone": "W. Europe Standard Time",
   "account": {
-    "name": "admin",
+    "name": "localadmin",
     "password": "",
     "passwordFile": "",
     "autoLogon": true,

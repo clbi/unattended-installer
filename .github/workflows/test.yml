@@ -86,7 +86,8 @@ jobs:
           Register-ScheduledTask -TaskName ec-test -Action $action -User SYSTEM -RunLevel Highest | Out-Null
           Start-ScheduledTask ec-test
           $deadline = (Get-Date).AddMinutes(10)
-          do { Start-Sleep 5; $state = (Get-ScheduledTask ec-test).State } while ($state -eq 'Running' -and (Get-Date) -lt $deadline)
+          do { Start-Sleep 5; $state = (Get-ScheduledTask ec-test).State } while ($state -ne 'Ready' -and (Get-Date) -lt $deadline)
+          Write-Host "Task: $state, result $((Get-ScheduledTaskInfo ec-test).LastTaskResult)"
           Get-Content "$dir\install-apps.log" -ErrorAction SilentlyContinue
           Get-Content "$dir\apps-result.json"
           $r = Get-Content "$dir\apps-result.json" -Raw | ConvertFrom-Json

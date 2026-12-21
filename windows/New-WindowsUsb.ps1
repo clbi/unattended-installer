@@ -29,6 +29,9 @@
     .\New-WindowsUsb.ps1 -ConfigPath ..\config\windows.json -OutputPath .\out
 
 .EXAMPLE
+    .\New-WindowsUsb.ps1 -IsoPath D:\Win11.iso -DiskNumber 2 -ConfigPath ..\config\windows.json -SelectApps
+
+.EXAMPLE
     .\New-WindowsUsb.ps1 -Validate -ConfigPath ..\config\windows.json
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High', DefaultParameterSetName = 'Usb')]
@@ -54,6 +57,11 @@ param(
 
     # Password for the local account. If omitted and the config has none, you are prompted.
     [securestring]$Password,
+
+    # Choose the apps from a list (catalog/windows-apps.json) instead of taking the config's.
+    [Parameter(ParameterSetName = 'Usb')]
+    [Parameter(ParameterSetName = 'Folder')]
+    [switch]$SelectApps,
 
     [string]$Label = 'ONOFFWIN',
 
@@ -97,12 +105,18 @@ if ($Validate) {
             if ($config.account.password) {
                 $warnings.Add('account.password is in plain text in the config. Leave it empty and type it when you build, or use account.passwordFile.')
             }
+            if ($config.join.password) {
+                $warnings.Add('join.password is in plain text in the config and on the stick. Use an account that may only join computers to the domain.')
+            }
             if ($config.account.passwordFile) {
                 try { $null = Read-PasswordFile -Path $config.account.passwordFile; $info.Add('account.passwordFile can be decrypted') }
                 catch { $errors.Add($_.Exception.Message) }
             }
             if ($config.disk.wipe) {
                 $warnings.Add("disk.wipe is true: the stick erases disk $($config.disk.id) of every PC it boots, without asking. Label it.")
+            }
+            if ($config.setupScript.url -like 'http://*') {
+                $info.Add('setupScript is fetched over http and checked against its SHA-256')
             }
             if ($config.account.autoLogon -and -not $config.account.forcePasswordChange) {
                 $warnings.Add('The password is readable by anyone with the stick. Consider account.forcePasswordChange: true so it only works once.')
@@ -128,6 +142,27 @@ if ($Validate) {
 }
 
 $config = Read-OnOffBoarderConfig -Path $ConfigPath
+if ($SelectApps) {
+    if ($config.account.builtInAdministrator) {
+        throw 'This config leaves the apps to the organization (account.builtInAdministrator), so they cannot be chosen here.'
+    }
+    $catalog = @(Get-AppCatalog)
+    while ($true) {
+        $category = ''
+        for ($i = 0; $i -lt $catalog.Count; $i++) {
+            if ($catalog[$i].category -ne $category) { $category = $catalog[$i].category; Write-Host "`n$category" -ForegroundColor Cyan }
+            $mark = ' '
+            if (@($config.apps | ForEach-Object { $_.id }) -contains $catalog[$i].id) { $mark = 'x' }
+            Write-Host ('  [{0}] {1,2}  {2}' -f $mark, ($i + 1), $catalog[$i].name)
+        }
+        $other = @($config.apps | Where-Object { @($catalog | ForEach-Object { $_.id }) -notcontains $_.id } | ForEach-Object { $_.id })
+        if ($other.Count -gt 0) { Write-Host "`nOther: $($other -join ', ')" }
+        $answer = Read-Host "`nAdd apps by number (1 3-5) or winget id, remove with a minus (-2), Enter when done"
+        if (-not $answer.Trim()) { break }
+        try { $config.apps = @(Select-CatalogApps -Catalog $catalog -Selected $config.apps -Answer $answer) }
+        catch { Write-Warning $_.Exception.Message }
+    }
+}
 $buildInfo = Get-OnOffBoarderBuildInfo -Os windows -ConfigPath $ConfigPath
 Write-Host (Format-OnOffBoarderBuildInfo $buildInfo)
 Write-Host "Config: $ConfigPath ($(@($config.apps).Count) apps)"
@@ -157,7 +192,9 @@ elseif ($config.account.passwordFile) {
     $payloadArgs.Password = Read-PasswordFile -Path $config.account.passwordFile
 }
 elseif ([string]::IsNullOrEmpty($config.account.password)) {
-    $payloadArgs.Password = Read-Host -AsSecureString "Password for local account '$($config.account.name)' (empty = no password)"
+    $who = "local account '$($config.account.name)' (empty = no password)"
+    if ($config.account.builtInAdministrator) { $who = 'the built-in Administrator' }
+    $payloadArgs.Password = Read-Host -AsSecureString "Password for $who"
 }
 
 if ($PSCmdlet.ParameterSetName -eq 'Folder') {

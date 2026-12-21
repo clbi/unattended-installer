@@ -376,3 +376,107 @@ Describe 'Write-OnOffBoarderPayload' {
         $bytes[0] | Should -Be ([byte][char]'<')
     }
 }
+
+Describe 'Expand-AnswerTemplate' {
+    It 'handles nested blocks, lists and escaping' {
+        $t = "{{#each items}}`n{{#if last}}`n<b>{{name}}</b>`n{{/if}}`n{{#unless last}}`n<a>{{name}}{{sep}}</a>`n{{/unless}}`n{{/each}}`nend"
+        Expand-AnswerTemplate -Template $t -Values @{ sep = '&'; items = @(@{ name = '<1>'; last = $false }, @{ name = '2'; last = $true }) } |
+            Should -Be "<a>&lt;1&gt;&amp;</a>`n<b>2</b>`nend`n"
+    }
+    It 'refuses unknown values and blocks without an end' {
+        { Expand-AnswerTemplate -Template '{{nope}}' -Values @{} } | Should -Throw '*nope*'
+        { Expand-AnswerTemplate -Template "{{#if a}}`nx" -Values @{ a = 1 } } | Should -Throw '*no end*'
+    }
+}
+
+Describe 'Joining an organization' {
+    BeforeAll {
+        function Get-OrgConfig {
+            param([hashtable]$Override = @{})
+            $o = @{
+                organization = 'Björn & Co'
+                account      = @{ password = 'S3cret'; builtInAdministrator = $true; autoLogon = $false }
+                updates      = @{ windowsUpdate = $false }
+                apps         = @()
+                join         = @{ type = 'domain'; domain = 'ad.example.com'; user = 'join'; password = 'p<w' }
+                setupScript  = @{ url = 'http://10.0.0.18/setup.ps1'; sha256 = ('ab' * 32); arguments = '-Mode x' }
+            }
+            foreach ($k in $Override.Keys) { $o[$k] = $Override[$k] }
+            Get-TestConfig $o
+        }
+    }
+
+    It 'joins the domain and uses the built-in administrator' {
+        $p = Get-UnattendDoc (Get-OrgConfig)
+        (Select-Unattend $p '//u:JoinDomain')[0].InnerText | Should -Be 'ad.example.com'
+        (Select-Unattend $p '//u:Identification/u:Credentials/u:Password')[0].InnerText | Should -Be 'p<w'
+        (Select-Unattend $p '//u:RegisteredOrganization')[0].InnerText | Should -Be 'Björn & Co'
+        (Select-Unattend $p '//u:LocalAccounts').Count | Should -Be 0
+        (Select-Unattend $p '//u:AutoLogon').Count | Should -Be 0
+        (Select-Unattend $p '//u:FirstLogonCommands').Count | Should -Be 0
+        $pw = (Select-Unattend $p '//u:AdministratorPassword/u:Value')[0].InnerText
+        [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($pw)) | Should -Be 'S3cretAdministratorPassword'
+    }
+
+    It 'runs the setup script from a command that Setup accepts' {
+        $p = Get-UnattendDoc (Get-OrgConfig)
+        $cmd = (Select-Unattend $p '//u:settings[@pass="specialize"]//u:RunSynchronousCommand/u:Path')[0].InnerText
+        # Longer than 259 characters and Setup rejects the whole answer file.
+        $cmd.Length | Should -BeLessOrEqual 259
+        $script = $p.Doc.unattend.Extensions.SetupScript
+        $script | Should -BeLike "*-Uri 'http://10.0.0.18/setup.ps1'*"
+        $script | Should -BeLike "*$('AB' * 32)*"
+        $script | Should -BeLike '*& $f -Mode x*'
+        { [scriptblock]::Create($script) } | Should -Not -Throw
+    }
+
+    It 'shows the sign-in page for Entra ID' {
+        $p = Get-UnattendDoc (Get-OrgConfig @{ join = @{ type = 'entra' } })
+        (Select-Unattend $p '//u:HideOnlineAccountScreens').Count | Should -Be 0
+        (Select-Unattend $p '//u:JoinDomain').Count | Should -Be 0
+    }
+
+    It 'installs by image number without a product key' {
+        $p = Get-UnattendDoc (Get-OrgConfig @{ imageIndex = 1; edition = '' })
+        (Select-Unattend $p '//u:MetaData/u:Key')[0].InnerText | Should -Be '/IMAGE/INDEX'
+        (Select-Unattend $p '//u:ProductKey').Count | Should -Be 0
+    }
+
+    It 'refuses combinations that cannot work' {
+        { Get-OrgConfig @{ apps = @('Mozilla.Firefox') } } | Should -Throw '*no local account signs in*'
+        { Get-OrgConfig @{ join = @{ type = 'domain'; domain = 'ad.example.com' } } } | Should -Throw '*join.password*'
+        { Get-OrgConfig @{ setupScript = @{ url = "http://x/'; evil"; sha256 = ('ab' * 32) } } } | Should -Throw '*setupScript.url*'
+        { Get-OrgConfig @{ setupScript = @{ url = 'http://x/a.ps1' } } } | Should -Throw '*setupScript.sha256*'
+        { Get-TestConfig @{ join = @{ type = 'entra' } } } | Should -Throw '*builtInAdministrator*'
+    }
+}
+
+Describe 'The app catalog' {
+    It 'has unique winget ids with a scope, grouped by category' {
+        $c = Get-AppCatalog
+        $c.Count | Should -BeGreaterThan 20
+        @($c.id | Sort-Object -Unique).Count | Should -Be $c.Count
+        foreach ($a in $c) {
+            $a.id | Should -Match '^[A-Za-z0-9][A-Za-z0-9._+\-]*$'
+            $a.scope | Should -BeIn @('machine', 'user')
+            $a.name | Should -Not -BeNullOrEmpty
+        }
+        # A category that comes back would get two headings in the list.
+        $last = ''; $seen = @()
+        foreach ($a in $c) { if ($a.category -ne $last) { $seen | Should -Not -Contain $a.category; $seen += $a.category; $last = $a.category } }
+    }
+
+    It 'has every app in the example config' {
+        $ids = @((Get-AppCatalog).id)
+        $raw = Get-Content -LiteralPath $examplePath -Raw | ConvertFrom-Json
+        foreach ($a in $raw.apps) { $id = $a; if ($a -isnot [string]) { $id = $a.id }; $ids | Should -Contain $id }
+    }
+
+    It 'selects by number, range, id and minus' {
+        $c = @(1..5 | ForEach-Object { [pscustomobject]@{ id = "App.$_"; name = "App $_"; category = 'x'; scope = 'machine' } })
+        $r = Select-CatalogApps -Catalog $c -Selected @(@{ id = 'App.1'; source = 'winget' }) -Answer '2-4, Foo.Bar -1 -App.3'
+        ($r | ForEach-Object { $_.id }) -join ' ' | Should -Be 'App.2 App.4 Foo.Bar'
+        { Select-CatalogApps -Catalog $c -Answer '6' } | Should -Throw '*not in the list*'
+        { Select-CatalogApps -Catalog $c -Answer 'a;b' } | Should -Throw '*winget id*'
+    }
+}

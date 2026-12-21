@@ -10,7 +10,9 @@ $script:Defaults = @{
     computerName         = '*'
     architecture         = 'amd64'
     edition              = ''
+    imageIndex           = 0
     productKey           = ''
+    organization         = ''
     timeZone             = 'W. Europe Standard Time'
     bypassHardwareChecks = $false
     locale               = @{
@@ -25,6 +27,18 @@ $script:Defaults = @{
         passwordFile        = ''
         autoLogon           = $true
         forcePasswordChange = $false
+        builtInAdministrator = $false
+    }
+    join                 = @{
+        type     = 'none'
+        domain   = ''
+        user     = ''
+        password = ''
+    }
+    setupScript          = @{
+        url       = ''
+        sha256    = ''
+        arguments = ''
     }
     disk                 = @{
         wipe = $false
@@ -40,6 +54,8 @@ $script:Defaults = @{
 }
 
 $script:PayloadFolder = 'OnOffBoarder'
+$script:TemplatePath = Join-Path $PSScriptRoot 'autounattend.template.xml'
+$script:CatalogPath = Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'catalog') 'windows-apps.json'
 
 function Get-PropertyValue {
     param($Object, [string]$Name, $Default)
@@ -67,12 +83,16 @@ function ConvertTo-OnOffBoarderConfig {
     $accIn = Get-PropertyValue $InputObject 'account' $null
     $diskIn = Get-PropertyValue $InputObject 'disk' $null
     $updIn = Get-PropertyValue $InputObject 'updates' $null
+    $joinIn = Get-PropertyValue $InputObject 'join' $null
+    $setupIn = Get-PropertyValue $InputObject 'setupScript' $null
 
     $cfg = @{
         computerName         = [string](Get-PropertyValue $InputObject 'computerName' $d.computerName)
         architecture         = [string](Get-PropertyValue $InputObject 'architecture' $d.architecture)
         edition              = [string](Get-PropertyValue $InputObject 'edition' $d.edition)
+        imageIndex           = Get-PropertyValue $InputObject 'imageIndex' $d.imageIndex
         productKey           = [string](Get-PropertyValue $InputObject 'productKey' $d.productKey)
+        organization         = [string](Get-PropertyValue $InputObject 'organization' $d.organization)
         timeZone             = [string](Get-PropertyValue $InputObject 'timeZone' $d.timeZone)
         bypassHardwareChecks = Get-PropertyValue $InputObject 'bypassHardwareChecks' $d.bypassHardwareChecks
         locale               = @{
@@ -87,6 +107,18 @@ function ConvertTo-OnOffBoarderConfig {
             passwordFile        = [string](Get-PropertyValue $accIn 'passwordFile' $d.account.passwordFile)
             autoLogon           = Get-PropertyValue $accIn 'autoLogon' $d.account.autoLogon
             forcePasswordChange = Get-PropertyValue $accIn 'forcePasswordChange' $d.account.forcePasswordChange
+            builtInAdministrator = Get-PropertyValue $accIn 'builtInAdministrator' $d.account.builtInAdministrator
+        }
+        join                 = @{
+            type     = [string](Get-PropertyValue $joinIn 'type' $d.join.type)
+            domain   = [string](Get-PropertyValue $joinIn 'domain' $d.join.domain)
+            user     = [string](Get-PropertyValue $joinIn 'user' $d.join.user)
+            password = [string](Get-PropertyValue $joinIn 'password' $d.join.password)
+        }
+        setupScript          = @{
+            url       = [string](Get-PropertyValue $setupIn 'url' $d.setupScript.url)
+            sha256    = [string](Get-PropertyValue $setupIn 'sha256' $d.setupScript.sha256)
+            arguments = [string](Get-PropertyValue $setupIn 'arguments' $d.setupScript.arguments)
         }
         disk                 = @{
             wipe = Get-PropertyValue $diskIn 'wipe' $d.disk.wipe
@@ -138,12 +170,46 @@ function ConvertTo-OnOffBoarderConfig {
             @{ Name = 'bypassHardwareChecks'; Value = $cfg.bypassHardwareChecks },
             @{ Name = 'account.autoLogon'; Value = $cfg.account.autoLogon },
             @{ Name = 'account.forcePasswordChange'; Value = $cfg.account.forcePasswordChange },
+            @{ Name = 'account.builtInAdministrator'; Value = $cfg.account.builtInAdministrator },
             @{ Name = 'disk.wipe'; Value = $cfg.disk.wipe },
             @{ Name = 'updates.windowsUpdate'; Value = $cfg.updates.windowsUpdate },
             @{ Name = 'updates.includeDrivers'; Value = $cfg.updates.includeDrivers })) {
         if ($flag.Value -isnot [bool]) {
             $errors.Add("$($flag.Name) must be true or false.")
         }
+    }
+
+    $index = $cfg.imageIndex
+    if (-not ($index -is [int] -or $index -is [long]) -or $index -lt 0) {
+        $errors.Add('imageIndex must be a whole number, 0 or higher.')
+    }
+    elseif ($index -gt 0 -and $cfg.edition) {
+        $errors.Add('Set edition or imageIndex, not both.')
+    }
+
+    switch ($cfg.join.type) {
+        'none' { }
+        'domain' {
+            if ($cfg.join.domain -notmatch '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$') { $errors.Add("join.domain '$($cfg.join.domain)' is not a domain name.") }
+            if (-not $cfg.join.user -or -not $cfg.join.password) { $errors.Add('join.user and join.password are needed to join a domain.') }
+        }
+        'entra' {
+            # Setup skips the sign-in page of OOBE when it has created a local account.
+            if ($cfg.account.builtInAdministrator -isnot [bool] -or -not $cfg.account.builtInAdministrator) {
+                $errors.Add("join.type 'entra' needs account.builtInAdministrator: true, so that the user can sign in with their work account.")
+            }
+        }
+        default { $errors.Add("join.type must be 'none', 'domain' or 'entra', got '$($cfg.join.type)'.") }
+    }
+
+    $setup = $cfg.setupScript
+    if ($setup.url) {
+        if ($setup.url -notmatch '^https?://[A-Za-z0-9._~:/?&=%-]+$') { $errors.Add("setupScript.url '$($setup.url)' is not a plain http(s) address.") }
+        if ($setup.sha256 -notmatch '^[0-9a-fA-F]{64}$') { $errors.Add('setupScript.sha256 must be the SHA-256 of the script (64 hexadecimal digits).') }
+        if ($setup.arguments -notmatch '^[A-Za-z0-9 ._:/=-]*$') { $errors.Add('setupScript.arguments may only have letters, digits, spaces and ._:/=-') }
+    }
+    elseif ($setup.sha256 -or $setup.arguments) {
+        $errors.Add('setupScript.url is missing.')
     }
 
     if ($cfg.account.password -and $cfg.account.passwordFile) {
@@ -195,6 +261,15 @@ function ConvertTo-OnOffBoarderConfig {
         $i++
     }
     $cfg.apps = $apps.ToArray()
+
+    # Apps and updates run when the local administrator signs in for the first time.
+    # With the built-in account nobody does, so the organization's own tools have to.
+    if ($cfg.account.builtInAdministrator -eq $true) {
+        if ($cfg.account.autoLogon -eq $true) { $errors.Add('account.builtInAdministrator needs account.autoLogon: false.') }
+        if ($cfg.account.forcePasswordChange -eq $true) { $errors.Add('account.builtInAdministrator needs account.forcePasswordChange: false.') }
+        if ($cfg.apps.Count -gt 0) { $errors.Add('account.builtInAdministrator: apps cannot be installed by the stick, because no local account signs in. Leave apps empty.') }
+        if ($cfg.updates.windowsUpdate -eq $true -or $cfg.updates.offlinePackagesPath) { $errors.Add('account.builtInAdministrator: updates cannot be installed by the stick, because no local account signs in. Set updates.windowsUpdate to false.') }
+    }
 
     if ($errors.Count -gt 0) {
         throw ("Invalid OnOffBoarder config:`n - " + ($errors -join "`n - "))
@@ -324,96 +399,9 @@ function New-UnattendXml {
         [System.Collections.IDictionary]$BuildInfo
     )
 
-    $e = { param($s) [System.Security.SecurityElement]::Escape([string]$s) }
-
     $plain = $Config.account.password
     if ($PSBoundParameters.ContainsKey('Password')) {
         $plain = Get-SecureStringText $Password
-    }
-    $encodedPassword = ConvertTo-UnattendPassword -Password $plain
-
-    $arch = $Config.architecture
-    $common = "processorArchitecture=`"$arch`" publicKeyToken=`"31bf3856ad364e35`" language=`"neutral`" versionScope=`"nonSxS`""
-    $loc = $Config.locale
-    $user = & $e $Config.account.name
-
-    # --- windowsPE: hardware check bypass (Windows 11 on unsupported PCs)
-    $runSync = ''
-    if ($Config.bypassHardwareChecks) {
-        $order = 1
-        $cmds = foreach ($v in 'BypassTPMCheck', 'BypassSecureBootCheck', 'BypassRAMCheck') {
-            @"
-                <RunSynchronousCommand wcm:action="add">
-                    <Order>$order</Order>
-                    <Path>reg.exe add HKLM\SYSTEM\Setup\LabConfig /v $v /t REG_DWORD /d 1 /f</Path>
-                </RunSynchronousCommand>
-"@
-            $order++
-        }
-        $runSync = "            <RunSynchronous>`n" + ($cmds -join "`n") + "`n            </RunSynchronous>`n"
-    }
-
-    # --- windowsPE: disk layout. Without it, Setup asks which disk to use.
-    $diskXml = ''
-    $installTo = ''
-    if ($Config.disk.wipe) {
-        $diskId = [int]$Config.disk.id
-        $diskXml = @"
-            <DiskConfiguration>
-                <Disk wcm:action="add">
-                    <DiskID>$diskId</DiskID>
-                    <WillWipeDisk>true</WillWipeDisk>
-                    <CreatePartitions>
-                        <CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>300</Size></CreatePartition>
-                        <CreatePartition wcm:action="add"><Order>2</Order><Type>MSR</Type><Size>16</Size></CreatePartition>
-                        <CreatePartition wcm:action="add"><Order>3</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition>
-                    </CreatePartitions>
-                    <ModifyPartitions>
-                        <ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format><Label>System</Label></ModifyPartition>
-                        <ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID></ModifyPartition>
-                        <ModifyPartition wcm:action="add"><Order>3</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition>
-                    </ModifyPartitions>
-                </Disk>
-                <WillShowUI>OnError</WillShowUI>
-            </DiskConfiguration>
-
-"@
-        $installTo = @"
-                    <InstallTo>
-                        <DiskID>$diskId</DiskID>
-                        <PartitionID>3</PartitionID>
-                    </InstallTo>
-
-"@
-    }
-
-    $installFrom = ''
-    if ($Config.edition) {
-        $installFrom = @"
-                    <InstallFrom>
-                        <MetaData wcm:action="add">
-                            <Key>/IMAGE/NAME</Key>
-                            <Value>$(& $e $Config.edition)</Value>
-                        </MetaData>
-                    </InstallFrom>
-
-"@
-    }
-
-    $autoLogon = ''
-    if ($Config.account.autoLogon) {
-        $autoLogon = @"
-            <AutoLogon>
-                <Enabled>true</Enabled>
-                <LogonCount>1</LogonCount>
-                <Username>$user</Username>
-                <Password>
-                    <Value>$encodedPassword</Value>
-                    <PlainText>false</PlainText>
-                </Password>
-            </AutoLogon>
-
-"@
     }
 
     # First logon, in this order:
@@ -444,91 +432,173 @@ function New-UnattendXml {
                 Description = 'OnOffBoarder: ask for a new password at the next sign-in'
             })
     }
+    if ($Config.account.builtInAdministrator) { $firstLogonCmds.Clear() }
     $order = 1
-    $items = foreach ($c in $firstLogonCmds) {
-        @"
-                <SynchronousCommand wcm:action="add">
-                    <Order>$order</Order>
-                    <CommandLine>$(& $e $c.CommandLine)</CommandLine>
-                    <Description>$(& $e $c.Description)</Description>
-                    <RequiresUserInput>false</RequiresUserInput>
-                </SynchronousCommand>
-"@
-        $order++
+    $firstLogon = @(foreach ($c in $firstLogonCmds) {
+            @{ order = $order; commandLine = $c.CommandLine; description = $c.Description }
+            $order++
+        })
+
+    $generatedBy = 'Generated by OnOffBoarder.'
+    if ($BuildInfo) { $generatedBy = "Generated by $(Format-BuildLine $BuildInfo)." }
+
+    $values = @{
+        generatedBy          = $generatedBy -replace '--', '- -'
+        architecture         = $Config.architecture
+        uiLanguage           = $Config.locale.uiLanguage
+        inputLocale          = $Config.locale.inputLocale
+        systemLocale         = $Config.locale.systemLocale
+        userLocale           = $Config.locale.userLocale
+        bypassHardwareChecks = $Config.bypassHardwareChecks
+        wipeDisk             = $Config.disk.wipe
+        diskId               = $Config.disk.id
+        edition              = $Config.edition
+        imageIndex           = $Config.imageIndex
+        productKey           = $Config.productKey
+        organization         = $Config.organization
+        computerName         = $Config.computerName
+        timeZone             = $Config.timeZone
+        joinDomain           = ''
+        joinUser             = $Config.join.user
+        joinPassword         = $Config.join.password
+        joinEntra            = ($Config.join.type -eq 'entra')
+        setupUrl             = $Config.setupScript.url
+        setupSha256          = $Config.setupScript.sha256.ToUpperInvariant()
+        setupArguments       = $Config.setupScript.arguments
+        administratorPassword = ''
+        localAccount         = ''
+        accountPassword      = ''
+        autoLogon            = $Config.account.autoLogon
+        firstLogon           = $firstLogon
     }
-    $firstLogon = "            <FirstLogonCommands>`n" + ($items -join "`n") + "`n            </FirstLogonCommands>`n"
+    if ($Config.join.type -eq 'domain') { $values.joinDomain = $Config.join.domain }
+    if ($Config.account.builtInAdministrator) {
+        $values.administratorPassword = ConvertTo-UnattendPassword -Password $plain -Kind AdministratorPassword
+    }
+    else {
+        $values.localAccount = $Config.account.name
+        $values.accountPassword = ConvertTo-UnattendPassword -Password $plain
+    }
+    return (Expand-AnswerTemplate -Template (Get-Content -LiteralPath $script:TemplatePath -Raw -Encoding UTF8) -Values $values)
+}
 
-    $generatedBy = 'OnOffBoarder'
-    if ($BuildInfo) { $generatedBy = & $e (Format-BuildLine $BuildInfo) }
+function Test-TemplateValue {
+    # What counts as set in {{#if}}: not empty, false, 0 or an empty list.
+    param($Value)
+    if ($null -eq $Value) { return $false }
+    if ($Value -is [bool]) { return $Value }
+    if ($Value -is [int] -or $Value -is [long]) { return ($Value -ne 0) }
+    if ($Value -is [array]) { return ($Value.Count -gt 0) }
+    return ([string]$Value -ne '')
+}
 
-    $xml = @"
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Generated by $($generatedBy -replace '--', '- -'). Passwords are base64 encoded, not encrypted. -->
-<unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
-    <settings pass="windowsPE">
-        <component name="Microsoft-Windows-International-Core-WinPE" $common>
-            <SetupUILanguage>
-                <UILanguage>$(& $e $loc.uiLanguage)</UILanguage>
-            </SetupUILanguage>
-            <InputLocale>$(& $e $loc.inputLocale)</InputLocale>
-            <SystemLocale>$(& $e $loc.systemLocale)</SystemLocale>
-            <UILanguage>$(& $e $loc.uiLanguage)</UILanguage>
-            <UserLocale>$(& $e $loc.userLocale)</UserLocale>
-        </component>
-        <component name="Microsoft-Windows-Setup" $common>
-$runSync$diskXml            <ImageInstall>
-                <OSImage>
-$installFrom$installTo                    <WillShowUI>OnError</WillShowUI>
-                </OSImage>
-            </ImageInstall>
-            <UserData>
-                <ProductKey>
-                    <Key>$(& $e $Config.productKey)</Key>
-                    <WillShowUI>OnError</WillShowUI>
-                </ProductKey>
-                <AcceptEula>true</AcceptEula>
-            </UserData>
-        </component>
-    </settings>
-    <settings pass="specialize">
-        <component name="Microsoft-Windows-Shell-Setup" $common>
-            <ComputerName>$(& $e $Config.computerName)</ComputerName>
-            <TimeZone>$(& $e $Config.timeZone)</TimeZone>
-        </component>
-    </settings>
-    <settings pass="oobeSystem">
-        <component name="Microsoft-Windows-International-Core" $common>
-            <InputLocale>$(& $e $loc.inputLocale)</InputLocale>
-            <SystemLocale>$(& $e $loc.systemLocale)</SystemLocale>
-            <UILanguage>$(& $e $loc.uiLanguage)</UILanguage>
-            <UserLocale>$(& $e $loc.userLocale)</UserLocale>
-        </component>
-        <component name="Microsoft-Windows-Shell-Setup" $common>
-            <OOBE>
-                <HideEULAPage>true</HideEULAPage>
-                <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
-                <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
-                <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
-                <ProtectYourPC>3</ProtectYourPC>
-            </OOBE>
-            <UserAccounts>
-                <LocalAccounts>
-                    <LocalAccount wcm:action="add">
-                        <Name>$user</Name>
-                        <DisplayName>$user</DisplayName>
-                        <Group>Administrators</Group>
-                        <Password>
-                            <Value>$encodedPassword</Value>
-                            <PlainText>false</PlainText>
-                        </Password>
-                    </LocalAccount>
-                </LocalAccounts>
-            </UserAccounts>
-$autoLogon$firstLogon        </component>
-    </settings>
-</unattend>
-"@
-    return $xml
+function Expand-AnswerTemplate {
+    <#
+    .SYNOPSIS
+        Fills in windows/autounattend.template.xml.
+    .DESCRIPTION
+        The template is shared with other projects, which fill it in with their
+        own code, so the syntax is small. On lines of their own:
+          {{#if name}} ... {{/if}}          kept when the value is set
+          {{#unless name}} ... {{/unless}}  kept when it is not
+          {{#each name}} ... {{/each}}      repeated for each item, with the item's values
+        and {{name}} anywhere else is the value, escaped for XML. A name without
+        a value is an error.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Template,
+        [Parameter(Mandatory)][hashtable]$Values
+    )
+    $lines = ($Template -replace "`r`n", "`n").TrimEnd("`n") -split "`n"
+    return ((Expand-TemplateLines -Lines $lines -Values $Values) -join "`n") + "`n"
+}
+
+function Expand-TemplateLines {
+    param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines, [hashtable]$Values)
+    $out = New-Object System.Collections.Generic.List[string]
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        if ($Lines[$i] -notmatch '^\s*\{\{#(if|unless|each) (\w+)\}\}\s*$') {
+            $out.Add([regex]::Replace($Lines[$i], '\{\{(.*?)\}\}', {
+                        param($m)
+                        $name = $m.Groups[1].Value
+                        if (-not $Values.ContainsKey($name)) { throw "The answer file template uses the unknown value '$name'." }
+                        [System.Security.SecurityElement]::Escape([string]$Values[$name])
+                    }))
+            continue
+        }
+        $kind = $Matches[1]; $name = $Matches[2]
+        if (-not $Values.ContainsKey($name)) { throw "The answer file template uses the unknown value '$name'." }
+        # Find the end of this block; blocks can be nested.
+        $depth = 1; $start = $i + 1
+        while ($depth -gt 0) {
+            $i++
+            if ($i -ge $Lines.Count) { throw "The answer file template has no end for {{#$kind $name}}." }
+            if ($Lines[$i] -match '^\s*\{\{#') { $depth++ }
+            elseif ($Lines[$i] -match '^\s*\{\{/') { $depth-- }
+        }
+        $body = @()
+        if ($i -gt $start) { $body = @($Lines[$start..($i - 1)]) }
+        $value = $Values[$name]
+        if ($kind -eq 'each') {
+            foreach ($item in @($value)) {
+                $scope = $Values.Clone()
+                foreach ($k in $item.Keys) { $scope[$k] = $item[$k] }
+                foreach ($l in @(Expand-TemplateLines -Lines $body -Values $scope)) { $out.Add($l) }
+            }
+        }
+        elseif ((Test-TemplateValue $value) -eq ($kind -eq 'if')) {
+            foreach ($l in @(Expand-TemplateLines -Lines $body -Values $Values)) { $out.Add($l) }
+        }
+    }
+    return $out.ToArray()
+}
+
+function Get-AppCatalog {
+    <#
+    .SYNOPSIS
+        The apps to choose from, from catalog/windows-apps.json: id, name,
+        category and scope (machine or user).
+    #>
+    [CmdletBinding()]
+    param([string]$Path = $script:CatalogPath)
+    return @((Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json).apps)
+}
+
+function Select-CatalogApps {
+    <#
+    .SYNOPSIS
+        Turns an answer such as "1 3-5 Foo.Bar -2" into winget apps. Numbers are
+        positions in the catalog, anything else is a winget id, and a leading
+        minus takes an app away. Selected holds the apps that were chosen before.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][array]$Catalog,
+        [AllowEmptyCollection()][array]$Selected = @(),
+        [AllowEmptyString()][string]$Answer = ''
+    )
+    $list = New-Object System.Collections.Generic.List[hashtable]
+    foreach ($a in $Selected) { $list.Add($a) }
+    foreach ($word in @($Answer -split '[\s,]+' | Where-Object { $_ })) {
+        $remove = $word.StartsWith('-')
+        $what = $word.TrimStart('-')
+        $ids = @($what)
+        if ($what -match '^(\d{1,4})(?:-(\d{1,4}))?$') {
+            $from = [int]$Matches[1]; $to = $from
+            if ($Matches.ContainsKey(2)) { $to = [int]$Matches[2] }
+            if ($from -lt 1 -or $to -gt $Catalog.Count -or $from -gt $to) { throw "'$word' is not in the list (1-$($Catalog.Count))." }
+            $ids = @($Catalog[($from - 1)..($to - 1)] | ForEach-Object { $_.id })
+        }
+        elseif ($what -notmatch '^[A-Za-z0-9][A-Za-z0-9._+\-]*$') { throw "'$word' is not a number or a winget id." }
+        foreach ($id in $ids) {
+            $old = @($list | Where-Object { $_.id -eq $id })
+            if ($remove) { foreach ($o in $old) { [void]$list.Remove($o) } }
+            elseif ($old.Count -eq 0) { $list.Add(@{ id = $id; source = 'winget' }) }
+        }
+    }
+    return $list.ToArray()
 }
 
 function Get-AppsManifestJson {
@@ -639,4 +709,4 @@ function Write-OnOffBoarderPayload {
 
 Export-ModuleMember -Function ConvertTo-OnOffBoarderConfig, Read-OnOffBoarderConfig, ConvertTo-UnattendPassword,
 New-UnattendXml, Get-AppsManifestJson, Get-UpdatesManifestJson, Get-OfflineUpdatePackages, Write-OnOffBoarderPayload,
-Get-StickInfoJson
+Get-StickInfoJson, Expand-AnswerTemplate, Get-AppCatalog, Select-CatalogApps

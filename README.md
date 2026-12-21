@@ -106,6 +106,11 @@ it to `sv-SE` with a Swedish ISO.
 | `updates.includeDrivers` | Also install driver updates from Windows Update | `false` |
 | `updates.maxRounds` | Most update rounds (each may restart the PC), 1-20 | `5` |
 | `updates.offlinePackagesPath` | Folder with `.msu` / `.cab` update files to put on the stick (relative to the config file). Empty = none | empty |
+| `organization` | Who the PC is registered to | empty |
+| `imageIndex` | Image number in the ISO instead of `edition`, for ISOs that take no product key (Enterprise Evaluation: `1`) | `0` |
+| `account.builtInAdministrator` | Set the built-in Administrator's password instead of creating `account.name`, see [Joining an organization](#joining-an-organization) | `false` |
+| `join.*` | `type` (`none`, `domain` or `entra`), `domain`, `user`, `password` | `none` |
+| `setupScript.*` | `url`, `sha256` and `arguments` of a script to run during Setup | empty |
 | `apps` | winget ids (`"7zip.7zip"`) or `{ "id": "...", "source": "winget" \| "msstore", "enabled": true }`. Apps with `"enabled": false` are skipped | `[]` |
 
 Find winget ids with `winget search <name>`. The example config lists about 20
@@ -119,6 +124,38 @@ install it. JSON has no comments, so this flag is how you switch apps off.
 > Windows System Image Manager does it). That is not encryption: treat the stick
 > as secret. See [Passwords](#passwords) for how to keep it out of your config
 > and make it single use.
+
+**Choosing apps from a list.** Add `-SelectApps` when you build the stick to
+tick apps in a list instead of editing the config. The list is
+[`catalog/windows-apps.json`](catalog/windows-apps.json); any other winget id
+can be typed in too.
+
+### Joining an organization
+
+A stick can also hand the PC over to an organization:
+
+- `join.type` `domain` joins an Active Directory domain during Setup, with an
+  account that may join computers. The password is in the config and on the
+  stick, so do not use an administrator for it.
+- `join.type` `entra` leaves the sign-in page in Windows' first-start guide, so
+  that the user signs in with their work account and the PC joins Entra ID.
+- `setupScript` is a PowerShell script on the organization's own web server. It
+  is fetched and run as SYSTEM during Setup, if it has the right SHA-256. Use it
+  to install the organization's CA and client management.
+- `account.builtInAdministrator` sets a password for the built-in Administrator
+  and creates no local account. Nobody signs in automatically then, so `apps`
+  must be empty and `updates.windowsUpdate` `false`: client management installs
+  them. `entra` needs this setting.
+
+[EmergencyCompany](https://github.com/clbi/EmergencyCompany) makes such a config
+for you, on its Computers page.
+
+**Using the parts in other projects.** Three files are meant to be shared:
+`windows/autounattend.template.xml` (the answer file; the syntax is described in
+`Expand-AnswerTemplate`), `catalog/windows-apps.json` and
+`windows/payload/Install-Apps.ps1`, which with `-MachineWide` installs the apps
+for all users as SYSTEM. Changing the template's values or the script's
+parameters and result file affects those projects too.
 
 ### Updates
 

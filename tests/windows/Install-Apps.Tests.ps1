@@ -53,3 +53,35 @@ Describe 'Read-AppsManifest' {
         @(Read-AppsManifest -Path $p).Count | Should -Be 1
     }
 }
+
+Describe 'Machine-wide installs' {
+    It 'asks winget for the installer for all users and leaves installed apps alone' {
+        $a = Get-WingetInstallArguments -Id 'Mozilla.Firefox' -MachineWide -NoUpgrade
+        $a[$a.IndexOf('--scope') + 1] | Should -Be 'machine'
+        $a | Should -Contain '--no-upgrade'
+        Get-WingetInstallArguments -Id 'Mozilla.Firefox' | Should -Not -Contain '--scope'
+    }
+
+    It 'finds the newest package folder by version, not by name' {
+        foreach ($v in '1.9.0.0_x64', '1.27.350.0_x64', '1.30.0.0_arm64') {
+            New-Item -ItemType Directory -Path (Join-Path $TestDrive "Microsoft.DesktopAppInstaller_${v}__8wekyb3d8bbwe") | Out-Null
+        }
+        Split-Path -Leaf (Get-NewestPackageFolder -Root $TestDrive -Name 'Microsoft.DesktopAppInstaller' -Architecture 'x64') |
+            Should -Be 'Microsoft.DesktopAppInstaller_1.27.350.0_x64__8wekyb3d8bbwe'
+        Get-NewestPackageFolder -Root $TestDrive -Name 'Missing' -Architecture 'x64' | Should -BeNullOrEmpty
+    }
+
+    It 'explains failures' {
+        Get-ExitCodeText -Code -1978335216 | Should -BeLike '*all users*'
+        Get-ExitCodeText -Code -1978335231 | Should -Be 'winget exit code 0x8A150001'
+    }
+
+    It 'writes the results with a message per app' {
+        $p = Join-Path $TestDrive 'result.json'
+        Write-AppsResult -Path $p -Results @([pscustomobject]@{ Id = 'A.B'; ExitCode = 1; Ok = $false; Message = 'no' })
+        $r = @(Get-Content -LiteralPath $p -Raw | ConvertFrom-Json)
+        $r[0].Id | Should -Be 'A.B'
+        $r[0].Ok | Should -BeFalse
+        $r[0].Message | Should -Be 'no'
+    }
+}

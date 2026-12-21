@@ -66,6 +66,46 @@ jobs:
           if (-not (Test-Path 'out-rhel/ks.cfg')) { throw 'ks.cfg missing' }
           if (-not (Test-Path 'out-rhel/syslinux/syslinux.cfg')) { throw 'syslinux.cfg missing' }
 
+  winget-as-system:
+    # Installs an app for real the way a client management service does, and checks
+    # that winget has an installer for all users of the apps that the catalog says so for.
+    runs-on: windows-latest
+    name: winget as SYSTEM
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install an app as SYSTEM
+        run: |
+          $dir = 'C:\ec-test'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          Copy-Item windows/payload/Install-Apps.ps1 $dir
+          Set-Content "$dir\apps.json" '[{"id":"PuTTY.PuTTY"},{"id":"Spotify.Spotify"},{"id":"No.SuchApp"}]'
+          $action = New-ScheduledTaskAction -Execute cmd.exe -Argument "/c powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dir\Install-Apps.ps1 -MachineWide -NoUpgrade -WaitForWingetSeconds 240 > $dir\output.txt 2>&1"
+          Register-ScheduledTask -TaskName ec-test -Action $action -User SYSTEM -RunLevel Highest | Out-Null
+          Start-ScheduledTask ec-test
+          $deadline = (Get-Date).AddMinutes(10)
+          do { Start-Sleep 5; $state = (Get-ScheduledTask ec-test).State } while ($state -ne 'Ready' -and (Get-Date) -lt $deadline)
+          Write-Host "Task: $state, result $((Get-ScheduledTaskInfo ec-test).LastTaskResult)"
+          Get-Content "$dir\output.txt"
+          Get-Content "$dir\apps-result.json"
+          $r = Get-Content "$dir\apps-result.json" -Raw | ConvertFrom-Json
+          if (-not ($r | Where-Object Id -eq 'PuTTY.PuTTY').Ok) { throw 'PuTTY was not installed' }
+          if (-not (Test-Path 'C:\Program Files\PuTTY\putty.exe')) { throw 'PuTTY is not installed for all users' }
+          if (($r | Where-Object Id -eq 'Spotify.Spotify').Ok) { throw 'Spotify only exists per user and should have failed' }
+          if (($r | Where-Object Id -eq 'No.SuchApp').Ok) { throw 'an unknown app should have failed' }
+      - name: Check the catalog
+        run: |
+          $bad = foreach ($a in (Get-Content catalog/windows-apps.json -Raw | ConvertFrom-Json).apps) {
+            winget show --id $a.id --exact --source winget --scope machine --accept-source-agreements --disable-interactivity | Out-Null
+            $found = $LASTEXITCODE -eq 0
+            "$($a.id): scope $($a.scope), winget exit code $LASTEXITCODE" | Out-Host
+            if ($found -ne ($a.scope -eq 'machine')) { $a.id }
+          }
+          $global:LASTEXITCODE = 0
+          if ($bad) { Write-Warning "Scope does not match winget show: $($bad -join ', ')" }
+
   autoinstall-schema:
     # Checks the generated autoinstall.yaml against the installer's own JSON schema.
     runs-on: ubuntu-latest

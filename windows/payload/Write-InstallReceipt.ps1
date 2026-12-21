@@ -14,9 +14,14 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Folder = $PSScriptRoot,
-    [string]$LogPath = (Join-Path $PSScriptRoot 'install-receipt.log')
+    [string]$Folder,
+    [string]$LogPath
 )
+
+# The defaults are set below: started with -File, Windows PowerShell 5.1 leaves
+# $PSScriptRoot empty in param() of a script with CmdletBinding.
+if (-not $Folder) { $Folder = $PSScriptRoot }
+if (-not $LogPath) { $LogPath = Join-Path $PSScriptRoot 'install-receipt.log' }
 
 function Read-JsonOrNull {
     param([string]$Path)

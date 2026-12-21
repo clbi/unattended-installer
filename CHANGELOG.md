@@ -11,6 +11,31 @@ a PC was set up with.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-21
+
+### Added
+
+- `-SelectApps` lets you tick the apps in a list when you build a Windows stick.
+  The list is `catalog/windows-apps.json`.
+- A Windows stick can join a domain or Entra ID (`join`), run the organization's
+  setup script (`setupScript`), use the built-in Administrator
+  (`account.builtInAdministrator`), register an `organization` and choose the
+  image by number (`imageIndex`).
+- `Install-Apps.ps1 -MachineWide` installs the apps for all users as SYSTEM, and
+  `-NoUpgrade` leaves installed apps alone. Failures get a readable message.
+
+### Changed
+
+- The Windows answer file is now a template, `windows/autounattend.template.xml`,
+  that other projects can use too. Existing configs give the same answers.
+
+### Fixed
+
+- The apps, updates and receipt scripts stopped at once when Windows started them
+  at first logon, because Windows PowerShell 5.1 did not give them the default
+  paths. They now set the paths themselves.
+- winget's output no longer ends up among the app results.
+
 ## [1.1.1] - 2026-12-08
 
 ### Fixed

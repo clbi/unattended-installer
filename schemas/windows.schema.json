@@ -26,10 +26,19 @@
       "type": "string",
       "description": "Image name in the ISO, for example Windows 11 Pro. Empty = Setup asks."
     },
+    "imageIndex": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of the image in the ISO, instead of edition. No product key is used. 0 = not set."
+    },
     "productKey": {
       "type": "string",
       "pattern": "^(([A-Z0-9]{5}-){4}[A-Z0-9]{5})?$",
       "description": "Use XXXXX-XXXXX-XXXXX-XXXXX-XXXXX, or leave it empty."
+    },
+    "organization": {
+      "type": "string",
+      "description": "The organization the PC is registered to."
     },
     "locale": {
       "type": "object",
@@ -85,6 +94,57 @@
         "forcePasswordChange": {
           "type": "boolean",
           "description": "Make the user pick a new password at the first normal sign-in."
+        },
+        "builtInAdministrator": {
+          "type": "boolean",
+          "description": "Set the password of the built-in Administrator instead of creating a local account. Nobody signs in automatically, so apps and updates have to come from the organization's own tools."
+        }
+      }
+    },
+    "join": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "none",
+            "domain",
+            "entra"
+          ],
+          "description": "domain joins an Active Directory domain during Setup. entra lets the user sign in with their work account the first time the PC starts."
+        },
+        "domain": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string",
+          "description": "An account that may join computers to the domain."
+        },
+        "password": {
+          "type": "string"
+        }
+      }
+    },
+    "setupScript": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A PowerShell script that is fetched and run as SYSTEM during Setup, for example to enroll the PC in the organization's client management.",
+      "properties": {
+        "url": {
+          "type": "string",
+          "pattern": "^(https?://[A-Za-z0-9._~:/?&=%-]+)?$",
+          "description": "Use an http(s) address."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^([0-9a-fA-F]{64})?$",
+          "description": "Use the script's SHA-256. The script is not run if it differs."
+        },
+        "arguments": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9 ._:/=-]*$",
+          "description": "Use letters, digits, spaces and ._:/=- only."
         }
       }
     },

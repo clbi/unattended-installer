@@ -82,13 +82,13 @@ jobs:
           New-Item -ItemType Directory -Path $dir | Out-Null
           Copy-Item windows/payload/Install-Apps.ps1 $dir
           Set-Content "$dir\apps.json" '[{"id":"PuTTY.PuTTY"},{"id":"Spotify.Spotify"},{"id":"No.SuchApp"}]'
-          $action = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File $dir\Install-Apps.ps1 -MachineWide -NoUpgrade -WaitForWingetSeconds 240"
+          $action = New-ScheduledTaskAction -Execute cmd.exe -Argument "/c powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dir\Install-Apps.ps1 -MachineWide -NoUpgrade -WaitForWingetSeconds 240 > $dir\output.txt 2>&1"
           Register-ScheduledTask -TaskName ec-test -Action $action -User SYSTEM -RunLevel Highest | Out-Null
           Start-ScheduledTask ec-test
           $deadline = (Get-Date).AddMinutes(10)
           do { Start-Sleep 5; $state = (Get-ScheduledTask ec-test).State } while ($state -ne 'Ready' -and (Get-Date) -lt $deadline)
           Write-Host "Task: $state, result $((Get-ScheduledTaskInfo ec-test).LastTaskResult)"
-          Get-Content "$dir\install-apps.log" -ErrorAction SilentlyContinue
+          Get-Content "$dir\output.txt"
           Get-Content "$dir\apps-result.json"
           $r = Get-Content "$dir\apps-result.json" -Raw | ConvertFrom-Json
           if (-not ($r | Where-Object Id -eq 'PuTTY.PuTTY').Ok) { throw 'PuTTY was not installed' }

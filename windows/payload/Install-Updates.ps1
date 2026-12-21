@@ -16,13 +16,20 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$SettingsPath = (Join-Path $PSScriptRoot 'updates.json'),
-    [string]$StatePath = (Join-Path $PSScriptRoot 'updates-state.json'),
-    [string]$PackagesPath = (Join-Path $PSScriptRoot 'updates'),
-    [string]$LogPath = (Join-Path $PSScriptRoot 'install-updates.log'),
+    [string]$SettingsPath,
+    [string]$StatePath,
+    [string]$PackagesPath,
+    [string]$LogPath,
     [int]$WaitForNetworkSeconds = 900,
     [int]$RestartDelaySeconds = 60
 )
+
+# The defaults are set below: started with -File, Windows PowerShell 5.1 leaves
+# $PSScriptRoot empty in param() of a script with CmdletBinding.
+if (-not $SettingsPath) { $SettingsPath = Join-Path $PSScriptRoot 'updates.json' }
+if (-not $StatePath) { $StatePath = Join-Path $PSScriptRoot 'updates-state.json' }
+if (-not $PackagesPath) { $PackagesPath = Join-Path $PSScriptRoot 'updates' }
+if (-not $LogPath) { $LogPath = Join-Path $PSScriptRoot 'install-updates.log' }
 
 $script:TaskName = 'OnOffBoarder-Updates'
 

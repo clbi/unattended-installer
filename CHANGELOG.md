@@ -31,6 +31,9 @@ a PC was set up with.
 
 ### Fixed
 
+- The apps, updates and receipt scripts stopped at once when Windows started them
+  at first logon, because Windows PowerShell 5.1 did not give them the default
+  paths. They now set the paths themselves.
 - winget's output no longer ends up among the app results.
 
 ## [1.1.1] - 2026-12-08
